@@ -13,10 +13,9 @@ import (
 // share one module instance per runtime, even when paths differ.
 func TestRequireCachesAcrossCallsAndModules(t *testing.T) {
 	dir := t.TempDir()
-	leaf := writeModule(t, dir, "leaf.monkey", `print("leaf loaded")
-	Value = 42`)
+	leaf := writeModule(t, dir, "leaf.monkey", moduleExecutionMarker(dir)+`Value = 42`)
 	parent := writeModule(t, dir, "parent.monkey", `Leaf = require(DIR + "/leaf.monkey")`)
-	env, output := moduleTestEnvironment()
+	env := object.NewEnvironment()
 	source := fmt.Sprintf(`
 load = fn() { require(%q) }
 first = load().Leaf
@@ -24,49 +23,54 @@ second = require(%q)
 [first == second, second.Value]`, parent, dir+string(filepath.Separator)+"."+string(filepath.Separator)+"leaf.monkey")
 	assertModuleResult(t, Run(source, "main.monkey", dir, true, env), "[true, 42]")
 	assertModuleResult(t, Run(fmt.Sprintf(`require(%q) == first`, leaf), "main.monkey", dir, true, env), "true")
-	if got := output.String(); got != "leaf loaded\n" {
-		t.Fatalf("expected one execution in the first runtime, got %q", got)
-	}
+	assertModuleExecutions(t, dir, 1)
 
-	otherEnv, otherOutput := moduleTestEnvironment()
+	otherEnv := object.NewEnvironment()
 	assertModuleResult(t, Run(fmt.Sprintf(`require(%q).Value`, leaf), "main.monkey", dir, true, otherEnv), "42")
-	if got := otherOutput.String(); got != "leaf loaded\n" {
-		t.Fatalf("expected a separate execution in the second runtime, got %q", got)
-	}
+	assertModuleExecutions(t, dir, 2)
+}
+
+// TestRequireSourceDefaults checks that module functions keep their own source metadata.
+func TestRequireSourceDefaults(t *testing.T) {
+	dir := t.TempDir()
+	file := writeModule(t, dir, "source.monkey", `FILE = "override"
+DIR = "override"
+MAIN = true
+del FILE, DIR, MAIN
+Source = fn() { [FILE, DIR, MAIN] }`)
+	source := fmt.Sprintf(`module = require(%q)
+[module.Source(), module.FILE, module.DIR, module.MAIN, FILE, DIR, MAIN]`, file)
+	result := Run(source, "main.monkey", "main-dir", true, object.NewEnvironment())
+	assertModuleResult(t, result, fmt.Sprintf("[[%s, %s, false], null, null, null, main.monkey, main-dir, true]", file, dir))
 }
 
 // TestRequireResolvesSymlinkAliases checks that a symlink and its target share
 // one cached module instance.
 func TestRequireResolvesSymlinkAliases(t *testing.T) {
 	dir := t.TempDir()
-	file := writeModule(t, dir, "original.monkey", `print("loaded")`)
+	file := writeModule(t, dir, "original.monkey", moduleExecutionMarker(dir))
 	alias := filepath.Join(dir, "alias.monkey")
 	if err := os.Symlink(file, alias); err != nil {
 		t.Skipf("cannot create symlink: %v", err)
 	}
-	env, output := moduleTestEnvironment()
 	source := fmt.Sprintf(`require(%q) == require(%q)`, alias, file)
-	assertModuleResult(t, Run(source, "main.monkey", dir, true, env), "true")
-	if got := output.String(); got != "loaded\n" {
-		t.Fatalf("expected one execution via both paths, got %q", got)
-	}
+	assertModuleResult(t, Run(source, "main.monkey", dir, true, object.NewEnvironment()), "true")
+	assertModuleExecutions(t, dir, 1)
 }
 
 // TestRequireCachesModuleFailuresWithoutCachingCallerTrace checks that a failing
 // module runs once but each load reports its own call site.
 func TestRequireCachesModuleFailuresWithoutCachingCallerTrace(t *testing.T) {
 	dir := t.TempDir()
-	file := writeModule(t, dir, "broken.monkey", "print(\"loaded\")\nthrow error(\"broken\")")
-	env, output := moduleTestEnvironment()
+	file := writeModule(t, dir, "broken.monkey", moduleExecutionMarker(dir)+`throw error("broken")`)
+	env := object.NewEnvironment()
 	source := fmt.Sprintf("try { require(%q) } catch (err) { first = err }\ntry { require(%q) } catch (err) { second = err }\nfirst == second", file, file)
 	assertModuleResult(t, Run(source, "main.monkey", dir, true, env), "true")
-	if got := output.String(); got != "loaded\n" {
-		t.Fatalf("expected the failing module to execute once, got %q", got)
-	}
+	assertModuleExecutions(t, dir, 1)
 	binding, ok := env.Get("second")
-	failure, isError := binding.Value.(*object.Error)
+	failure, isError := binding.(*object.Error)
 	if !ok || !isError || failure.Position.File != file || len(failure.Trace) != 1 || failure.Trace[0].Position.Line != 2 {
-		t.Fatalf("expected module origin and only the second call site, got %v", binding.Value)
+		t.Fatalf("expected module origin and only the second call site, got %v", binding)
 	}
 }
 
@@ -100,6 +104,21 @@ func TestRequireDoesNotReexecuteEntryScript(t *testing.T) {
 	}
 }
 
+func moduleExecutionMarker(dir string) string {
+	return fmt.Sprintf("marker = open(%q, \"a\")\nwrite(marker, \"x\")\nclose(marker)\n", filepath.Join(dir, "executions"))
+}
+
+func assertModuleExecutions(t *testing.T, dir string, want int) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "executions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != strings.Repeat("x", want) {
+		t.Fatalf("expected %d execution markers, got %q", want, data)
+	}
+}
+
 func writeModule(t *testing.T, dir, name, source string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
@@ -112,7 +131,7 @@ func writeModule(t *testing.T, dir, name, source string) string {
 func moduleTestEnvironment() (*object.Environment, *strings.Builder) {
 	env := object.NewEnvironment()
 	output := &strings.Builder{}
-	env.Set("STDOUT", &object.Resource{Kind: "TEST", Handle: output}, object.BindingOptions{SuperGlobal: true})
+	env.Set("STDOUT", &object.Resource{Kind: "TEST", Handle: output})
 	return env, output
 }
 

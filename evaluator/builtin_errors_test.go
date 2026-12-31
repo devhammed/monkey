@@ -11,9 +11,12 @@ import (
 )
 
 // TestEveryBuiltinRaisesCatchableArgumentErrors checks that an invalid call to
-// each builtin raises a catchable error naming the builtin.
+// each builtin function raises a catchable error naming the builtin.
 func TestEveryBuiltinRaisesCatchableArgumentErrors(t *testing.T) {
-	for name := range builtins {
+	for name, value := range builtins {
+		if !isCallable(value) {
+			continue
+		}
 		t.Run(name, func(t *testing.T) {
 			call := name + "()"
 			if name == "input" { // input() is valid and would block on stdin.
@@ -23,6 +26,21 @@ func TestEveryBuiltinRaisesCatchableArgumentErrors(t *testing.T) {
 			if !strings.HasPrefix(caught.Message, name+": ") {
 				t.Fatalf("expected a function-prefixed error, got %q", caught.Message)
 			}
+		})
+	}
+}
+
+// TestCallingNonFunctionValues verifies that values resolve normally but cannot be called.
+func TestCallingNonFunctionValues(t *testing.T) {
+	for _, tc := range []struct {
+		name, setup, call, message string
+	}{
+		{"version", "", "VERSION()", "VERSION: not callable (got STRING)"},
+		{"stream", "", "STDOUT()", "STDOUT: not callable (got RESOURCE)"},
+		{"shadowed function", "len = 42", "len()", "len: not callable (got INTEGER)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkCaughtBuiltinError(t, object.NewEnvironment(), tc.setup, tc.call, tc.message)
 		})
 	}
 }
@@ -58,7 +76,7 @@ func TestBuiltinRuntimeFailuresAreCatchable(t *testing.T) {
 			env := object.NewEnvironment()
 			resource := &object.Resource{Kind: "TEST", Handle: failingBuiltinResource{}}
 			for _, name := range []string{"STDIN", "STDOUT", "TARGET"} {
-				env.Set(name, resource, object.BindingOptions{SuperGlobal: true})
+				env.Set(name, resource)
 			}
 			checkCaughtBuiltinError(t, env, tc.setup, tc.call, tc.message)
 		})
@@ -83,7 +101,7 @@ func TestJSONDecodeReportsPayloadAndCallSiteLocations(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := object.NewEnvironment()
-			env.Set("payload", &object.String{Value: tc.payload}, object.BindingOptions{})
+			env.Set("payload", &object.String{Value: tc.payload})
 			checkCaughtBuiltinError(t, env, "", "json_decode(payload)", tc.message)
 		})
 	}
@@ -107,7 +125,7 @@ func TestJSONDecodeDepth(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := object.NewEnvironment()
-			env.Set("payload", &object.String{Value: tc.payload}, object.BindingOptions{})
+			env.Set("payload", &object.String{Value: tc.payload})
 			call := "json_decode(payload" + tc.args + ")"
 			if tc.message != "" {
 				checkCaughtBuiltinError(t, env, "", call, tc.message)
@@ -151,7 +169,7 @@ func TestJSONEncodeDepth(t *testing.T) {
 			env := object.NewEnvironment()
 			for _, depth := range []int{512, 513} {
 				payload := strings.Repeat("[", depth) + "null" + strings.Repeat("]", depth)
-				env.Set(fmt.Sprintf("payload%d", depth), &object.String{Value: payload}, object.BindingOptions{})
+				env.Set(fmt.Sprintf("payload%d", depth), &object.String{Value: payload})
 			}
 			if tc.message != "" {
 				checkCaughtBuiltinError(t, env, "", tc.call, tc.message)

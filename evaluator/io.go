@@ -34,19 +34,19 @@ func init() {
 		ARGV.Elements = append(ARGV.Elements, &object.String{Value: arg})
 	}
 
-	superGlobals["ARGV"] = ARGV
+	builtins["ARGV"] = ARGV
 
-	superGlobals["STDIN"] = STDIN
+	builtins["STDIN"] = STDIN
 
-	superGlobals["STDOUT"] = STDOUT
+	builtins["STDOUT"] = STDOUT
 
-	superGlobals["STDERR"] = STDERR
+	builtins["STDERR"] = STDERR
 
-	superGlobals["SEEK_START"] = SEEK_START
+	builtins["SEEK_START"] = SEEK_START
 
-	superGlobals["SEEK_CURRENT"] = SEEK_CURRENT
+	builtins["SEEK_CURRENT"] = SEEK_CURRENT
 
-	superGlobals["SEEK_END"] = SEEK_END
+	builtins["SEEK_END"] = SEEK_END
 
 	builtins["print"] = &object.Builtin{
 		Fn: func(env *object.Environment, args ...object.Object) object.Object {
@@ -58,12 +58,12 @@ func init() {
 				return newError("%s", err.Error())
 			}
 
-			stdout, ok := env.Get("STDOUT")
+			stdout, ok := lookupBinding(env, "STDOUT")
 			if !ok {
 				return newError("print: STDOUT is not defined")
 			}
 
-			resource, ok := stdout.Value.(*object.Resource)
+			resource, ok := stdout.(*object.Resource)
 			if !ok {
 				return newError("print: STDOUT is not a resource")
 			}
@@ -102,12 +102,12 @@ func init() {
 			}
 
 			if len(args) == 1 {
-				stdout, ok := env.Get("STDOUT")
+				stdout, ok := lookupBinding(env, "STDOUT")
 				if !ok {
 					return newError("input: STDOUT is not defined")
 				}
 
-				resource, ok := stdout.Value.(*object.Resource)
+				resource, ok := stdout.(*object.Resource)
 				if !ok {
 					return newError("input: STDOUT is not a resource")
 				}
@@ -122,12 +122,12 @@ func init() {
 				}
 			}
 
-			stdin, ok := env.Get("STDIN")
+			stdin, ok := lookupBinding(env, "STDIN")
 			if !ok {
 				return newError("input: STDIN is not defined")
 			}
 
-			resource, ok := stdin.Value.(*object.Resource)
+			resource, ok := stdin.(*object.Resource)
 			if !ok {
 				return newError("input: STDIN is not a resource")
 			}

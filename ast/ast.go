@@ -378,16 +378,21 @@ func (bs *BlockStatement) String() string {
 	return out.String()
 }
 
-// Parameter declares a function parameter with an optional default expression.
+// Parameter declares a required, defaulted, or rest function parameter.
 type Parameter struct {
 	// Name is the identifier declared by the parameter.
 	Name *Identifier
 	// Default supplies the value when no argument is provided, or is nil if there is no default.
 	Default Expression
+	// Rest marks the final parameter that collects remaining arguments.
+	Rest bool
 }
 
-// String returns the parameter name followed by " = " and its default expression, if present.
+// String formats the parameter with its default or rest marker, if present.
 func (p Parameter) String() string {
+	if p.Rest {
+		return "..." + p.Name.String()
+	}
 	if p.Default == nil {
 		return p.Name.String()
 	}
@@ -553,12 +558,37 @@ func (ie *IndexExpression) String() string {
 	return out.String()
 }
 
-// HashLiteral represents a hash literal with key and value expressions.
+// SpreadExpression represents an ellipsis and its operand in an array, call, or hash.
+type SpreadExpression struct {
+	// Token is the ellipsis token.
+	Token token.Token
+	// Value is the expression being spread.
+	Value Expression
+}
+
+func (se *SpreadExpression) expressionNode() {}
+
+// TokenLiteral returns the ellipsis token's literal.
+func (se *SpreadExpression) TokenLiteral() string { return se.Token.Literal }
+
+// Position returns the ellipsis's position.
+func (se *SpreadExpression) Position() token.Position { return se.Token.Position }
+
+// String formats the ellipsis followed by its operand.
+func (se *SpreadExpression) String() string { return se.TokenLiteral() + se.Value.String() }
+
+// HashEntry holds a key-value pair or a spread. For a spread, Key is nil and
+// Value is a *SpreadExpression.
+type HashEntry struct {
+	Key, Value Expression
+}
+
+// HashLiteral represents a hash literal with key-value and spread entries.
 type HashLiteral struct {
 	// Token is the opening brace token.
 	Token token.Token
-	// Pairs maps key expressions to value expressions without retaining source order.
-	Pairs map[Expression]Expression
+	// Pairs lists entries in source order, including spreads.
+	Pairs []HashEntry
 }
 
 func (hl *HashLiteral) expressionNode() {}
@@ -571,13 +601,17 @@ func (hl *HashLiteral) TokenLiteral() string {
 // Position returns the opening brace's position.
 func (hl *HashLiteral) Position() token.Position { return hl.Token.Position }
 
-// String formats the key-value pairs inside braces in unspecified order.
+// String formats the entries inside braces in source order.
 func (hl *HashLiteral) String() string {
 	var out bytes.Buffer
 	var pairs []string
 
-	for key, value := range hl.Pairs {
-		pairs = append(pairs, key.String()+":"+value.String())
+	for _, entry := range hl.Pairs {
+		if entry.Key == nil {
+			pairs = append(pairs, entry.Value.String())
+		} else {
+			pairs = append(pairs, entry.Key.String()+":"+entry.Value.String())
+		}
 	}
 
 	out.WriteString("{")
@@ -689,6 +723,31 @@ func (s *ThrowStatement) String() string {
 		return s.TokenLiteral()
 	}
 	return s.TokenLiteral() + " " + s.Value.String()
+}
+
+// DeleteStatement removes one or more bindings or indexed items.
+type DeleteStatement struct {
+	// Token is the del keyword token.
+	Token token.Token
+	// Targets lists the bindings and indexed items in deletion order.
+	Targets []Expression
+}
+
+func (s *DeleteStatement) statementNode() {}
+
+// TokenLiteral returns the del keyword token's literal.
+func (s *DeleteStatement) TokenLiteral() string { return s.Token.Literal }
+
+// Position returns the del keyword's position.
+func (s *DeleteStatement) Position() token.Position { return s.Token.Position }
+
+// String formats the deletion targets separated by commas.
+func (s *DeleteStatement) String() string {
+	targets := make([]string, len(s.Targets))
+	for i, target := range s.Targets {
+		targets[i] = target.String()
+	}
+	return s.TokenLiteral() + " " + strings.Join(targets, ", ")
 }
 
 // Comment represents a line comment introduced by #.

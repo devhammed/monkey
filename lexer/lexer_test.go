@@ -154,3 +154,28 @@ return false
 		}
 	}
 }
+
+func TestEllipsis(t *testing.T) {
+	l := NewSource("obj.key 1.5...\r\nargs\n..", "spread.monkey")
+	for _, want := range []struct {
+		kind         token.Type
+		literal      string
+		line, column int
+	}{
+		{token.IDENT, "obj", 1, 1},
+		{token.DOT, ".", 1, 4},
+		{token.IDENT, "key", 1, 5},
+		{token.FLOAT, "1.5", 1, 9},
+		{token.ELLIPSIS, "...", 1, 12},
+		{token.IDENT, "args", 2, 1},
+		{token.NEWLINE, "\n", 2, 5},
+		{token.DOT, ".", 3, 1},
+		{token.DOT, ".", 3, 2},
+		{token.EOF, "", 3, 3},
+	} {
+		expected := token.Token{Type: want.kind, Literal: want.literal, Position: token.Position{File: "spread.monkey", Line: want.line, Column: want.column}}
+		if got := l.NextToken(); got != expected {
+			t.Fatalf("got %+v, want %+v", got, expected)
+		}
+	}
+}

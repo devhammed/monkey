@@ -2,8 +2,7 @@
 try {
     require(DIR + "/missing.monkey")
 } catch (err) {
-    print("Could not load module:")
-    print(err)
+    print("Could not load module: ", err)
 }
 
 # An error while evaluating a module keeps the module's location and shows
@@ -11,8 +10,7 @@ try {
 try {
     require(DIR + "/failing.monkey")
 } catch (err) {
-    print("Module failed during evaluation:")
-    print(err)
+    print("Module failed during evaluation: ", err)
 }
 
 print("Both errors were handled.")

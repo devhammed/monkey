@@ -1,65 +1,65 @@
 package object
 
-import "unicode"
-
-// Binding holds the value and options associated with a name.
-type Binding struct {
-	// Value is the object bound to the name.
-	Value Object
-	// BindingOptions records how the binding is treated by the runtime.
-	BindingOptions
-}
-
-// BindingOptions controls how a binding is treated by the runtime.
-type BindingOptions struct {
-	// SuperGlobal marks a binding for inheritance by module environments
-	// and prevents reassignment by Monkey code.
-	SuperGlobal bool
-	// CatchBinding marks a catch-scoped binding that can shadow a builtin name.
-	CatchBinding bool
-}
+import (
+	"maps"
+	"unicode"
+	"unicode/utf8"
+)
 
 // Environment stores named bindings, an optional enclosing scope, and a module cache.
 type Environment struct {
-	store     map[string]Binding
+	store     map[string]Object
+	exports   map[string]bool
 	modules   map[string]Object
 	outer     *Environment
-	catchName string
+	catchName *string
+	source    map[string]Object
 }
 
 // NewEnvironment creates an empty root environment with its own module cache.
 func NewEnvironment() *Environment {
-	return &Environment{store: make(map[string]Binding), modules: make(map[string]Object)}
+	return &Environment{
+		store:   make(map[string]Object),
+		modules: make(map[string]Object),
+		source:  make(map[string]Object),
+	}
 }
 
-// NewEnclosedEnvironment creates an empty child scope that shares outer's module cache.
+// NewEnclosedEnvironment creates an empty child scope that shares outer's
+// source bindings and module cache.
 func NewEnclosedEnvironment(outer *Environment) *Environment {
-	return &Environment{store: make(map[string]Binding), modules: outer.modules, outer: outer}
+	return &Environment{
+		store:   make(map[string]Object),
+		modules: outer.modules,
+		outer:   outer,
+		source:  outer.source,
+	}
 }
 
 // NewCatchEnvironment binds failure as an unraised error under name in a child scope.
 // Assignments to other names are forwarded to outer.
 func NewCatchEnvironment(outer *Environment, name string, failure *Error) *Environment {
 	env := NewEnclosedEnvironment(outer)
-	env.catchName = name
-	env.Set(name, failure.Catch(), BindingOptions{})
+	env.catchName = &name
+	env.store[name] = failure.Catch()
 	return env
 }
 
-// NewModuleEnvironment creates an independent scope for a required module.
-// It copies superglobal bindings from the parent chain and shares the parent's module cache.
+// NewModuleEnvironment creates an independent root that shares the parent's module cache.
 func NewModuleEnvironment(parent *Environment) *Environment {
-	env := &Environment{store: make(map[string]Binding), modules: parent.modules}
-
-	for current := parent; current != nil; current = current.outer {
-		for name, binding := range current.store {
-			if binding.SuperGlobal {
-				env.Set(name, binding.Value, binding.BindingOptions)
-			}
-		}
+	return &Environment{
+		store:   make(map[string]Object),
+		modules: parent.modules,
+		source:  make(map[string]Object),
 	}
+}
 
-	return env
+// InitializeSource sets the source defaults shared by this environment's
+// lexical scopes. Once set, the defaults are not replaced or exported.
+func (e *Environment) InitializeSource(bindings map[string]Object) {
+	if len(e.source) == 0 {
+		maps.Copy(e.source, bindings)
+	}
 }
 
 // CachedModule returns the shared result for a path. A present nil result is still loading.
@@ -74,52 +74,50 @@ func (e *Environment) CacheModule(path string, result Object) {
 	e.modules[path] = result
 }
 
-// ExportedHash returns the module exports as a new Hash keyed by binding name.
-// It includes only local, non-superglobal bindings whose first name byte,
-// interpreted as a rune, is uppercase.
-func (e *Environment) ExportedHash() *Hash {
-	pairs := make(map[HashKey]HashPair)
-
-	for k, v := range e.store {
-		if unicode.IsUpper(rune(k[0])) && !v.SuperGlobal {
-			s := &String{Value: k}
-
-			hashKey, err := s.HashKey()
-			if err != nil {
-				continue
-			}
-
-			pairs[hashKey] = HashPair{Key: s, Value: v.Value}
+// Exports returns the explicitly assigned local names starting with an
+// uppercase letter as a new Hash.
+func (e *Environment) Exports() *Hash {
+	pairs := make(map[HashKey]HashPair, len(e.exports))
+	for name := range e.exports {
+		key := &String{Value: name}
+		hashKey, err := key.HashKey()
+		if err == nil {
+			pairs[hashKey] = HashPair{Key: key, Value: e.store[name]}
 		}
 	}
-
 	return &Hash{Pairs: pairs}
 }
 
-// Get looks up name in the current scope, then in enclosing scopes.
-// It reports whether a binding was found.
-func (e *Environment) Get(name string) (Binding, bool) {
-	obj, ok := e.store[name]
-
-	if !ok && e.outer != nil {
-		obj, ok = e.outer.Get(name)
+// Get looks up name in the current scope, then in enclosing scopes, and
+// finally in the source defaults. It reports whether a binding was found.
+func (e *Environment) Get(name string) (Object, bool) {
+	for scope := e; scope != nil; scope = scope.outer {
+		if value, ok := scope.store[name]; ok {
+			return value, true
+		}
 	}
-
-	return obj, ok
+	value, ok := e.source[name]
+	return value, ok
 }
 
-// Set stores and returns the binding for name. In a catch scope, it keeps the
-// caught name local and forwards other assignments to the enclosing scope.
-func (e *Environment) Set(name string, val Object, options BindingOptions) Binding {
-	if e.catchName != "" {
-		if name != e.catchName {
-			return e.outer.Set(name, val, options)
-		}
-		options.CatchBinding = true
+// Set stores and returns value. In a catch scope, it keeps the caught name
+// local and forwards other assignments to the enclosing scope.
+func (e *Environment) Set(name string, value Object) Object {
+	if e.catchName != nil && name != *e.catchName {
+		return e.outer.Set(name, value)
 	}
-	binding := Binding{Value: val, BindingOptions: options}
+	e.store[name] = value
+	if first, _ := utf8.DecodeRuneInString(name); unicode.IsUpper(first) {
+		if e.exports == nil {
+			e.exports = make(map[string]bool)
+		}
+		e.exports[name] = true
+	}
+	return value
+}
 
-	e.store[name] = binding
-
-	return binding
+// Del removes name from the current scope without touching enclosing scopes.
+func (e *Environment) Del(name string) {
+	delete(e.store, name)
+	delete(e.exports, name)
 }

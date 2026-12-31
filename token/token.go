@@ -103,6 +103,9 @@ const (
 	// THROW is the token for the throw keyword.
 	THROW Type = "THROW"
 
+	// DEL is the token for the del keyword.
+	DEL Type = "DEL"
+
 	// STRING identifies a string literal.
 	STRING Type = "STRING"
 
@@ -120,6 +123,9 @@ const (
 
 	// DOT is the token for a period, used in selectors.
 	DOT Type = "."
+
+	// ELLIPSIS is the token for ..., used for rest parameters and spread entries.
+	ELLIPSIS Type = "..."
 )
 
 // Position identifies a source location. Lines and columns start at 1.
@@ -167,6 +173,7 @@ var keywords = map[string]Type{
 	"catch":   CATCH,
 	"finally": FINALLY,
 	"throw":   THROW,
+	"del":     DEL,
 }
 
 // LookupIdent returns the token type for a reserved keyword, or IDENT otherwise.

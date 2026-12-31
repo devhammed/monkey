@@ -31,27 +31,15 @@ var (
 )
 
 func init() {
-	superGlobals["E"] = E
-
-	superGlobals["PI"] = PI
-
-	superGlobals["PHI"] = PHI
-
-	superGlobals["SQRT2"] = SQRT2
-
-	superGlobals["SQRT2"] = SQRT2
-
-	superGlobals["SQRTE"] = SQRTE
-
-	superGlobals["SQRTPI"] = SQRTPI
-
-	superGlobals["SQRTPHI"] = SQRTPHI
-
-	superGlobals["LN2"] = LN2
-
-	superGlobals["LOG2E"] = LOG2E
-
-	superGlobals["LN10"] = LN10
-
-	superGlobals["LOG10E"] = LOG10E
+	builtins["E"] = E
+	builtins["PI"] = PI
+	builtins["PHI"] = PHI
+	builtins["SQRT2"] = SQRT2
+	builtins["SQRTE"] = SQRTE
+	builtins["SQRTPI"] = SQRTPI
+	builtins["SQRTPHI"] = SQRTPHI
+	builtins["LN2"] = LN2
+	builtins["LOG2E"] = LOG2E
+	builtins["LN10"] = LN10
+	builtins["LOG10E"] = LOG10E
 }

@@ -131,7 +131,7 @@ func TestThrowSetsLocationForCustomError(t *testing.T) {
 	if _, raised := object.AsRaisedError(caught); raised {
 		t.Fatal("caught error is still raised")
 	}
-	if saved, ok := env.Get("saved"); !ok || saved.Value.(*object.Error).Position.Line != 0 {
+	if saved, ok := env.Get("saved"); !ok || saved.(*object.Error).Position.Line != 0 {
 		t.Fatal("throw modified the original unraised value")
 	}
 }
@@ -233,7 +233,7 @@ func TestFinallyRunsBeforeUncaughtError(t *testing.T) {
 	if !ok || failure.Message != "boom" {
 		t.Fatalf("expected original error, got %v", result)
 	}
-	if value, ok := env.Get("cleaned"); !ok || value.Value.Inspect() != "true" {
+	if value, ok := env.Get("cleaned"); !ok || value.Inspect() != "true" {
 		t.Fatal("finally did not run")
 	}
 }

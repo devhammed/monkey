@@ -222,6 +222,8 @@ func (p *Parser) parseStatement() ast.Statement {
 		return p.parseReturnStatement()
 	case token.TRY:
 		return p.parseTryStatement()
+	case token.DEL:
+		return p.parseDeleteStatement()
 	case token.THROW:
 		stmt := &ast.ThrowStatement{Token: p.curToken}
 		p.nextToken()
@@ -232,6 +234,31 @@ func (p *Parser) parseStatement() ast.Statement {
 		return nil
 	default:
 		return p.parseExpressionStatement()
+	}
+}
+
+func (p *Parser) parseDeleteStatement() ast.Statement {
+	stmt := &ast.DeleteStatement{Token: p.curToken}
+	for {
+		switch p.peekToken.Type {
+		case token.EOF, token.RBRACE, token.HASH:
+			p.report(p.peekToken, "del: expected a variable or an indexed item")
+			return stmt
+		}
+		p.nextToken()
+		target := p.parseExpression(LOWEST)
+		switch target.(type) {
+		case *ast.Identifier, *ast.IndexExpression:
+			stmt.Targets = append(stmt.Targets, target)
+		case nil:
+			return stmt
+		default:
+			p.report(token.Token{Position: target.Position()}, "del: expected a variable or an indexed item")
+		}
+		if !p.peekTokenIs(token.COMMA) {
+			return stmt
+		}
+		p.nextToken()
 	}
 }
 
@@ -415,22 +442,26 @@ func (p *Parser) parseArrayLiteral() ast.Expression {
 }
 
 func (p *Parser) parseHashLiteral() ast.Expression {
-	hash := &ast.HashLiteral{Token: p.curToken}
-	hash.Pairs = make(map[ast.Expression]ast.Expression)
+	hash := &ast.HashLiteral{Token: p.curToken, Pairs: []ast.HashEntry{}}
 
 	for !p.peekTokenIs(token.RBRACE) {
 		p.nextToken()
 
-		key := p.parseExpression(LOWEST)
-
-		if !p.expectPeek(token.COLON) {
+		var entry ast.HashEntry
+		if p.curTokenIs(token.ELLIPSIS) {
+			entry.Value = p.parseSpreadExpression()
+		} else {
+			entry.Key = p.parseExpression(LOWEST)
+			if entry.Key == nil || !p.expectPeek(token.COLON) {
+				return nil
+			}
+			p.nextToken()
+			entry.Value = p.parseExpression(LOWEST)
+		}
+		if entry.Value == nil {
 			return nil
 		}
-
-		p.nextToken()
-
-		value := p.parseExpression(LOWEST)
-		hash.Pairs[key] = value
+		hash.Pairs = append(hash.Pairs, entry)
 
 		if !p.peekTokenIs(token.RBRACE) && !p.expectPeek(token.COMMA) {
 			return nil
@@ -477,7 +508,7 @@ func (p *Parser) parseExpressionList(end token.Type) []ast.Expression {
 
 	p.nextToken()
 
-	list = append(list, p.parseExpression(LOWEST))
+	list = append(list, p.parseListElement())
 
 	for p.peekTokenIs(token.COMMA) {
 		p.nextToken()
@@ -485,7 +516,7 @@ func (p *Parser) parseExpressionList(end token.Type) []ast.Expression {
 			break
 		}
 		p.nextToken()
-		list = append(list, p.parseExpression(LOWEST))
+		list = append(list, p.parseListElement())
 	}
 
 	if !p.expectPeek(end) {
@@ -493,6 +524,23 @@ func (p *Parser) parseExpressionList(end token.Type) []ast.Expression {
 	}
 
 	return list
+}
+
+func (p *Parser) parseListElement() ast.Expression {
+	if p.curTokenIs(token.ELLIPSIS) {
+		return p.parseSpreadExpression()
+	}
+	return p.parseExpression(LOWEST)
+}
+
+func (p *Parser) parseSpreadExpression() ast.Expression {
+	spread := &ast.SpreadExpression{Token: p.curToken}
+	p.nextToken()
+	spread.Value = p.parseExpression(LOWEST)
+	if spread.Value == nil {
+		return nil
+	}
+	return spread
 }
 
 func (p *Parser) parseAssignmentExpression(exp ast.Expression) ast.Expression {
@@ -522,20 +570,31 @@ func (p *Parser) parseFunctionParameters() []ast.Parameter {
 
 	hasDefault := false
 	for {
+		rest := p.peekTokenIs(token.ELLIPSIS)
+		if rest {
+			p.nextToken()
+		}
 		if p.expectPeek(token.IDENT) {
 			name := p.curToken
-			param := ast.Parameter{Name: &ast.Identifier{Token: name, Value: name.Literal}}
+			param := ast.Parameter{Name: &ast.Identifier{Token: name, Value: name.Literal}, Rest: rest}
 			if p.peekTokenIs(token.ASSIGN) {
-				hasDefault = true
 				p.nextToken()
+				if rest {
+					p.report(p.curToken, fmt.Sprintf("rest parameter %q cannot have a default", name.Literal))
+				} else {
+					hasDefault = true
+				}
 				switch p.peekToken.Type {
 				case token.COMMA, token.RPAREN, token.EOF:
 					p.report(p.peekToken, fmt.Sprintf("expected a default expression for parameter %q", name.Literal))
 				default:
 					p.nextToken()
-					param.Default = p.parseExpression(LOWEST)
+					value := p.parseExpression(LOWEST)
+					if !rest {
+						param.Default = value
+					}
 				}
-			} else if hasDefault {
+			} else if hasDefault && !rest {
 				p.report(name, fmt.Sprintf("required parameter %q cannot follow a parameter with a default", name.Literal))
 			}
 			parameters = append(parameters, param)
@@ -554,6 +613,9 @@ func (p *Parser) parseFunctionParameters() []ast.Parameter {
 		p.nextToken()
 		if p.peekTokenIs(token.RPAREN) {
 			break
+		}
+		if rest && !p.peekTokenIs(token.EOF) {
+			p.report(p.peekToken, "rest parameter must be last")
 		}
 	}
 

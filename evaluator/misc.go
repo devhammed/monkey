@@ -20,7 +20,7 @@ var (
 )
 
 func init() {
-	superGlobals["VERSION"] = VERSION
+	builtins["VERSION"] = VERSION
 
 	builtins["error"] = &object.Builtin{
 		Fn: func(env *object.Environment, args ...object.Object) object.Object {
@@ -121,7 +121,7 @@ func moduleCacheKey(abs string) string {
 
 func cacheModuleResult(env *object.Environment, key string, result object.Object) object.Object {
 	if !isRaisedError(result) {
-		result = env.ExportedHash()
+		result = env.Exports()
 	}
 	env.CacheModule(key, result)
 	return result

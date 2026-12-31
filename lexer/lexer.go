@@ -82,7 +82,13 @@ func (l *Lexer) readToken() (tok token.Token) {
 		tok.Literal = l.readLine()
 		return tok
 	case '.':
-		tok = l.newToken(token.DOT)
+		if strings.HasPrefix(l.input[l.position:], "...") {
+			l.readChar()
+			l.readChar()
+			tok = token.Token{Type: token.ELLIPSIS, Literal: "..."}
+		} else {
+			tok = l.newToken(token.DOT)
+		}
 	case '=':
 		if l.peekChar() == '=' {
 			ch := l.ch

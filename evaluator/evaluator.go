@@ -11,13 +11,8 @@ import (
 	"path/filepath"
 )
 
-var (
-	// superGlobals is a map that stores predefined super-global variables accessible in the runtime environment.
-	superGlobals = map[string]object.Object{}
-
-	// builtins is a map that stores predefined built-in functions accessible in the runtime environment.
-	builtins = map[string]*object.Builtin{}
-)
+// builtins is the registry of built-in functions and initial values.
+var builtins = map[string]object.Object{}
 
 // Run parses and evaluates Monkey source in env, returning a raised error on failure.
 func Run(
@@ -33,17 +28,12 @@ func Run(
 		return &object.Error{Diagnostic: issues[0], Additional: issues[1:]}
 	}
 
-	for name, value := range superGlobals {
-		if _, ok := env.Get(name); !ok {
-			env.Set(name, value, object.BindingOptions{SuperGlobal: true})
-		}
-	}
+	env.InitializeSource(map[string]object.Object{
+		"MAIN": nativeBoolToBooleanObject(isMain),
+		"FILE": &object.String{Value: file},
+		"DIR":  &object.String{Value: dir},
+	})
 
-	env.Set("MAIN", nativeBoolToBooleanObject(isMain), object.BindingOptions{SuperGlobal: true})
-	env.Set("FILE", &object.String{Value: file}, object.BindingOptions{SuperGlobal: true})
-	env.Set("DIR", &object.String{Value: dir}, object.BindingOptions{SuperGlobal: true})
-
-	// Register an entry script while it runs so requiring itself does not run it again.
 	if isMain && filepath.IsAbs(file) {
 		key := moduleCacheKey(file)
 		env.CacheModule(key, nil)
@@ -51,6 +41,7 @@ func Run(
 		cacheModuleResult(env, key, result)
 		return result
 	}
+
 	return Eval(program, env)
 }
 
@@ -67,6 +58,7 @@ func evalNode(node ast.Node, env *object.Environment) object.Object {
 	switch node := node.(type) {
 	// Statements
 	case *ast.Program:
+
 		return evalProgram(node, env)
 	case *ast.ExpressionStatement:
 		return Eval(node.Expression, env)
@@ -75,6 +67,13 @@ func evalNode(node ast.Node, env *object.Environment) object.Object {
 
 	case *ast.TryStatement:
 		return evalTryStatement(node, env)
+	case *ast.DeleteStatement:
+		for _, target := range node.Targets {
+			if result := evalDeleteTarget(target, env); isAbrupt(result) {
+				return result
+			}
+		}
+		return NULL
 	case *ast.ThrowStatement:
 		value := Eval(node.Value, env)
 		if isAbrupt(value) {
@@ -180,14 +179,10 @@ func evalNode(node ast.Node, env *object.Environment) object.Object {
 		}
 
 		if ident, ok := node.Left.(*ast.Identifier); ok {
-			if v, ok := env.Get(ident.Value); ok && v.SuperGlobal {
-				return newError("cannot reassign superglobal %s", ident.Value)
-			}
-
 			if immutable, ok := value.(object.Immutable); ok {
-				env.Set(ident.Value, immutable.Clone(), object.BindingOptions{})
+				env.Set(ident.Value, immutable.Clone())
 			} else {
-				env.Set(ident.Value, value, object.BindingOptions{})
+				env.Set(ident.Value, value)
 			}
 
 			return NULL
@@ -250,6 +245,51 @@ func evalNode(node ast.Node, env *object.Environment) object.Object {
 	return nil
 }
 
+func evalDeleteTarget(target ast.Expression, env *object.Environment) object.Object {
+	switch target := target.(type) {
+	case *ast.Identifier:
+		env.Del(target.Value)
+	case *ast.IndexExpression:
+		container := Eval(target.Left, env)
+		if isAbrupt(container) {
+			return container
+		}
+		index := Eval(target.Index, env)
+		if isAbrupt(index) {
+			return index
+		}
+		switch container := container.(type) {
+		case *object.Array:
+			idx, ok := index.(*object.Integer)
+			if !ok {
+				return newError("del: array index must be an INTEGER, got %s", index.Type()).At(target.Index.Position())
+			}
+			n := len(container.Elements)
+			if idx.Value < 0 || idx.Value >= int64(n) {
+				return newError("del: array index out of range: %d", idx.Value).At(target.Index.Position())
+			}
+			copy(container.Elements[idx.Value:], container.Elements[idx.Value+1:])
+			container.Elements[n-1] = nil
+			container.Elements = container.Elements[:n-1]
+		case *object.Hash:
+			key, ok := index.(object.Hashable)
+			if !ok {
+				return newError("del: unusable as hash key: %s", index.Type()).At(target.Index.Position())
+			}
+			hash, err := key.HashKey()
+			if err != nil {
+				return newError("del: hash key error: %s", err).At(target.Index.Position())
+			}
+			delete(container.Pairs, hash)
+		default:
+			return newError("del: cannot delete an item from %s", container.Type()).At(target.Position())
+		}
+	default:
+		return newError("del: expected a variable or an indexed item")
+	}
+	return NULL
+}
+
 func newError(format string, a ...any) *object.Error {
 	return &object.Error{Diagnostic: object.Diagnostic{Kind: object.RuntimeError, Message: fmt.Sprintf(format, a...)}}
 }
@@ -291,13 +331,11 @@ func evalTryStatement(stmt *ast.TryStatement, env *object.Environment) object.Ob
 }
 
 func isTruthy(obj object.Object) bool {
-	switch obj {
-	case NULL:
+	switch value := obj.(type) {
+	case *object.Null:
 		return false
-	case TRUE:
-		return true
-	case FALSE:
-		return false
+	case *object.Boolean:
+		return value.Value
 	default:
 		return true
 	}
@@ -336,7 +374,7 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 	case *object.Function:
 		required := 0
 		for _, param := range fn.Parameters {
-			if param.Default == nil {
+			if !param.Rest && param.Default == nil {
 				required++
 			}
 		}
@@ -352,7 +390,9 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 
 		for i, param := range fn.Parameters {
 			var value object.Object
-			if i < len(args) {
+			if param.Rest {
+				value = &object.Array{Elements: append([]object.Object(nil), args[min(i, len(args)):]...)}
+			} else if i < len(args) {
 				value = args[i]
 			} else {
 				value = Eval(param.Default, extendedEnv)
@@ -363,10 +403,10 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 					return value
 				}
 			}
-			extendedEnv.Set(param.Name.Value, value, object.BindingOptions{})
+			extendedEnv.Set(param.Name.Value, value)
 		}
 
-		extendedEnv.Set("arguments", &object.Array{Elements: args}, object.BindingOptions{})
+		extendedEnv.Set("arguments", &object.Array{Elements: args})
 
 		evaluated := Eval(fn.Body, extendedEnv)
 
@@ -378,7 +418,7 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 	case *object.Builtin:
 		return fn.Fn(env, args...)
 	default:
-		return newError("not a function: %s", fn.Type())
+		return newError("%s: not callable (got %s)", frame.Name, fn.Type())
 	}
 }
 
@@ -412,18 +452,33 @@ func evalHashLiteral(
 ) object.Object {
 	pairs := make(map[object.HashKey]object.HashPair)
 
-	for keyNode, valueNode := range node.Pairs {
-		key := Eval(keyNode, env)
+	for _, entry := range node.Pairs {
+		if entry.Key == nil {
+			spread := entry.Value.(*ast.SpreadExpression)
+			value := Eval(spread.Value, env)
+			if isAbrupt(value) {
+				return value
+			}
+			hash, ok := value.(*object.Hash)
+			if !ok {
+				return newError("hash spread: expected a HASH, got %s", value.Type()).At(spread.Position())
+			}
+			for key, pair := range hash.Pairs {
+				pairs[key] = pair
+			}
+			continue
+		}
+		key := Eval(entry.Key, env)
 		if isAbrupt(key) {
 			return key
 		}
 
 		hashKey, ok := key.(object.Hashable)
 		if !ok {
-			return newError("unusable as hash key: %s", key.Type()).At(keyNode.Position())
+			return newError("unusable as hash key: %s", key.Type()).At(entry.Key.Position())
 		}
 
-		value := Eval(valueNode, env)
+		value := Eval(entry.Value, env)
 		if isAbrupt(value) {
 			return value
 		}
@@ -486,6 +541,18 @@ func evalExpressions(
 	var result []object.Object
 
 	for _, e := range exps {
+		if spread, ok := e.(*ast.SpreadExpression); ok {
+			value := Eval(spread.Value, env)
+			if isAbrupt(value) {
+				return []object.Object{value}
+			}
+			array, ok := value.(*object.Array)
+			if !ok {
+				return []object.Object{newError("spread: expected an ARRAY, got %s", value.Type()).At(spread.Position())}
+			}
+			result = append(result, array.Elements...)
+			continue
+		}
 		evaluated := Eval(e, env)
 
 		if isAbrupt(evaluated) {
@@ -502,15 +569,18 @@ func evalIdentifier(
 	node *ast.Identifier,
 	env *object.Environment,
 ) object.Object {
-	val, bound := env.Get(node.Value)
-	if builtin, ok := builtins[node.Value]; ok && (!bound || !val.CatchBinding) {
-		return builtin
+	if value, ok := lookupBinding(env, node.Value); ok {
+		return value
 	}
-	if bound {
-		return val.Value
-	}
-
 	return newError("identifier not found: %s", node.Value)
+}
+
+func lookupBinding(env *object.Environment, name string) (object.Object, bool) {
+	if value, ok := env.Get(name); ok {
+		return value, true
+	}
+	value, ok := builtins[name]
+	return value, ok
 }
 
 func evalIfExpression(ie *ast.IfExpression, env *object.Environment) object.Object {
@@ -660,16 +730,7 @@ func evalStringInfixExpression(
 }
 
 func evalBangOperatorExpression(right object.Object) object.Object {
-	switch right {
-	case TRUE:
-		return FALSE
-	case FALSE:
-		return TRUE
-	case NULL:
-		return TRUE
-	default:
-		return FALSE
-	}
+	return nativeBoolToBooleanObject(!isTruthy(right))
 }
 
 func evalMinusPrefixOperatorExpression(right object.Object) object.Object {

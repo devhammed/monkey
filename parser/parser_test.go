@@ -861,26 +861,17 @@ func TestParsingHashLiteralsStringKeys(t *testing.T) {
 		t.Fatalf("exp is not ast.HashLiteral. got=%T", stmt.Expression)
 	}
 
-	if len(hash.Pairs) != 3 {
-		t.Errorf("hash.Pairs has wrong length. got=%d", len(hash.Pairs))
+	expected := []string{"one", "two", "three"}
+	if len(hash.Pairs) != len(expected) {
+		t.Fatalf("hash.Pairs has wrong length. got=%d", len(hash.Pairs))
 	}
 
-	expected := map[string]int64{
-		"one":   1,
-		"two":   2,
-		"three": 3,
-	}
-
-	for key, value := range hash.Pairs {
-		literal, ok := key.(*ast.StringLiteral)
-
-		if !ok {
-			t.Errorf("key is not ast.StringLiteral. got=%T", key)
+	for i, entry := range hash.Pairs {
+		literal, ok := entry.Key.(*ast.StringLiteral)
+		if !ok || literal.Value != expected[i] {
+			t.Errorf("key %d = %v, want string literal %q", i, entry.Key, expected[i])
 		}
-
-		expectedValue := expected[literal.String()]
-
-		testIntegerLiteral(t, value, expectedValue)
+		testIntegerLiteral(t, entry.Value, int64(i+1))
 	}
 }
 
@@ -939,11 +930,11 @@ func TestParsingHashLiteralsWithExpressions(t *testing.T) {
 		},
 	}
 
-	for key, value := range hash.Pairs {
-		literal, ok := key.(*ast.StringLiteral)
+	for _, entry := range hash.Pairs {
+		literal, ok := entry.Key.(*ast.StringLiteral)
 
 		if !ok {
-			t.Errorf("key is not ast.StringLiteral. got=%T", key)
+			t.Errorf("key is not ast.StringLiteral. got=%T", entry.Key)
 			continue
 		}
 
@@ -954,7 +945,7 @@ func TestParsingHashLiteralsWithExpressions(t *testing.T) {
 			continue
 		}
 
-		testFunc(value)
+		testFunc(entry.Value)
 	}
 }
 
