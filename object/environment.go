@@ -11,9 +11,9 @@ type Environment struct {
 	store    map[string]Object
 	exports  map[string]bool
 	modules  map[string]Object
-	outer    *Environment
-	catching *string
 	source   map[string]Object
+	catching *string
+	outer    *Environment
 }
 
 // NewEnvironment creates an empty root environment with its own module cache.
