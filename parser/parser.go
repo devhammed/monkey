@@ -5,6 +5,7 @@ import (
 	"math"
 	"monkey/ast"
 	"monkey/lexer"
+	"monkey/object"
 	"monkey/token"
 	"strconv"
 )
@@ -48,7 +49,8 @@ type (
 
 // Parser struct
 type Parser struct {
-	errors         []string
+	diagnostics    []object.Diagnostic
+	reported       map[token.Position]bool
 	curToken       token.Token
 	peekToken      token.Token
 	l              *lexer.Lexer
@@ -60,7 +62,7 @@ type Parser struct {
 func New(l *lexer.Lexer) *Parser {
 	p := &Parser{
 		l:              l,
-		errors:         []string{},
+		reported:       make(map[token.Position]bool),
 		infixParseFns:  make(map[token.Type]infixParseFn),
 		prefixParseFns: make(map[token.Type]prefixParseFn),
 	}
@@ -104,7 +106,16 @@ func New(l *lexer.Lexer) *Parser {
 
 // Errors returns list of parsing errors
 func (p *Parser) Errors() []string {
-	return p.errors
+	messages := make([]string, 0, len(p.diagnostics))
+	for _, d := range p.diagnostics {
+		messages = append(messages, d.String())
+	}
+	return messages
+}
+
+// Diagnostics returns structured lexical and syntax errors.
+func (p *Parser) Diagnostics() []object.Diagnostic {
+	return p.diagnostics
 }
 
 // ParseProgram parses the AST starting from the root node
@@ -141,10 +152,26 @@ func (p *Parser) curPrecedence() Precedence {
 	return LOWEST
 }
 
-func (p *Parser) noPrefixParseFnError(t token.Type) {
-	msg := fmt.Sprintf("no prefix parse function for %s found", t)
+func (p *Parser) report(at token.Token, message string) {
+	if p.reported[at.Position] {
+		return
+	}
+	kind := object.SyntaxError
+	if at.Type == token.ILLEGAL {
+		kind, message = object.LexicalError, at.LexError
+	}
+	p.reported[at.Position] = true
+	p.diagnostics = append(p.diagnostics, object.Diagnostic{
+		Kind: kind, Position: at.Position, Message: message,
+		Incomplete: at.Type == token.EOF || at.Incomplete,
+	})
+}
 
-	p.errors = append(p.errors, msg)
+func describeToken(t token.Token) string {
+	if t.Type == token.EOF {
+		return "end of input"
+	}
+	return fmt.Sprintf("%q", t.Literal)
 }
 
 func (p *Parser) registerPrefix(tokenType token.Type, fn prefixParseFn) {
@@ -161,9 +188,66 @@ func (p *Parser) parseStatement() ast.Statement {
 		return p.parseComment()
 	case token.RETURN:
 		return p.parseReturnStatement()
+	case token.TRY:
+		return p.parseTryStatement()
+	case token.THROW:
+		stmt := &ast.ThrowStatement{Token: p.curToken}
+		p.nextToken()
+		stmt.Value = p.parseExpression(LOWEST)
+		if p.peekTokenIs(token.SEMICOLON) {
+			p.nextToken()
+		}
+		return stmt
+	case token.CATCH, token.FINALLY:
+		p.report(p.curToken, fmt.Sprintf("%s must follow a try block", p.curToken.Literal))
+		return nil
 	default:
 		return p.parseExpressionStatement()
 	}
+}
+
+func (p *Parser) parseTryStatement() ast.Statement {
+	stmt := &ast.TryStatement{Token: p.curToken}
+	if !p.expectPeek(token.LBRACE) {
+		return nil
+	}
+	stmt.Body = p.parseBlockStatement()
+	if p.curTokenIs(token.EOF) {
+		return nil
+	}
+
+	if p.peekTokenIs(token.CATCH) {
+		p.nextToken()
+		if p.peekTokenIs(token.LPAREN) {
+			p.nextToken()
+			if !p.expectPeek(token.IDENT) {
+				return nil
+			}
+			stmt.CatchName = &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
+			if !p.expectPeek(token.RPAREN) {
+				return nil
+			}
+		}
+		if !p.expectPeek(token.LBRACE) {
+			return nil
+		}
+		stmt.Catch = p.parseBlockStatement()
+	}
+	if p.peekTokenIs(token.FINALLY) {
+		p.nextToken()
+		if !p.expectPeek(token.LBRACE) {
+			return nil
+		}
+		stmt.Finally = p.parseBlockStatement()
+	}
+	if stmt.Catch == nil && stmt.Finally == nil {
+		p.report(p.peekToken, fmt.Sprintf("expected 'catch' or 'finally' after try block, got %s", describeToken(p.peekToken)))
+		return nil
+	}
+	if p.peekTokenIs(token.SEMICOLON) {
+		p.nextToken()
+	}
+	return stmt
 }
 
 func (p *Parser) parseComment() ast.Statement {
@@ -185,14 +269,14 @@ func (p *Parser) parseExpression(precedence Precedence) ast.Expression {
 	prefix := p.prefixParseFns[p.curToken.Type]
 
 	if prefix == nil {
-		p.noPrefixParseFnError(p.curToken.Type)
+		p.report(p.curToken, fmt.Sprintf("expected an expression, got %s", describeToken(p.curToken)))
 
 		return nil
 	}
 
 	leftExp := prefix()
 
-	for !p.peekTokenIs(token.SEMICOLON) && precedence < p.peekPrecedence() {
+	for leftExp != nil && !p.peekTokenIs(token.SEMICOLON) && precedence < p.peekPrecedence() {
 		infix := p.infixParseFns[p.peekToken.Type]
 
 		if infix == nil {
@@ -249,6 +333,7 @@ func (p *Parser) parseIfExpression() ast.Expression {
 			expression.Alternative = &ast.BlockStatement{
 				Statements: []ast.Statement{
 					&ast.ExpressionStatement{
+						Token:      p.curToken,
 						Expression: p.parseIfExpression(),
 					},
 				},
@@ -275,6 +360,9 @@ func (p *Parser) parseFunctionLiteral() ast.Expression {
 	}
 
 	lit.Parameters = p.parseFunctionParameters()
+	if lit.Parameters == nil {
+		return nil
+	}
 
 	if !p.expectPeek(token.LBRACE) {
 		return nil
@@ -327,11 +415,12 @@ func (p *Parser) parseHashLiteral() ast.Expression {
 }
 
 func (p *Parser) parseSelectorExpression(exp ast.Expression) ast.Expression {
-	p.expectPeek(token.IDENT)
-
+	dot := p.curToken
+	if !p.expectPeek(token.IDENT) {
+		return nil
+	}
 	index := &ast.StringLiteral{Token: p.curToken, Value: p.curToken.Literal}
-
-	return &ast.IndexExpression{Left: exp, Index: index}
+	return &ast.IndexExpression{Token: dot, Left: exp, Index: index}
 }
 
 func (p *Parser) parseIndexExpression(left ast.Expression) ast.Expression {
@@ -374,11 +463,10 @@ func (p *Parser) parseExpressionList(end token.Type) []ast.Expression {
 }
 
 func (p *Parser) parseAssignmentExpression(exp ast.Expression) ast.Expression {
-	switch node := exp.(type) {
+	switch exp.(type) {
 	case *ast.Identifier, *ast.IndexExpression:
 	default:
-		msg := fmt.Sprintf("expected identifier or index expression on left but got %T %#v", node, exp)
-		p.errors = append(p.errors, msg)
+		p.report(p.curToken, "left side of '=' must be a variable or an indexed item")
 
 		return nil
 	}
@@ -392,33 +480,52 @@ func (p *Parser) parseAssignmentExpression(exp ast.Expression) ast.Expression {
 	return ae
 }
 
-func (p *Parser) parseFunctionParameters() []*ast.Identifier {
-	identifiers := []*ast.Identifier{}
-
+func (p *Parser) parseFunctionParameters() []ast.Parameter {
+	parameters := []ast.Parameter{}
 	if p.peekTokenIs(token.RPAREN) {
 		p.nextToken()
-
-		return identifiers
+		return parameters
 	}
 
-	p.nextToken()
-
-	ident := &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
-	identifiers = append(identifiers, ident)
-
-	for p.peekTokenIs(token.COMMA) {
+	hasDefault := false
+	for {
+		if p.expectPeek(token.IDENT) {
+			name := p.curToken
+			param := ast.Parameter{Name: &ast.Identifier{Token: name, Value: name.Literal}}
+			if p.peekTokenIs(token.ASSIGN) {
+				hasDefault = true
+				p.nextToken()
+				switch p.peekToken.Type {
+				case token.COMMA, token.RPAREN, token.EOF:
+					p.report(p.peekToken, fmt.Sprintf("expected a default expression for parameter %q", name.Literal))
+				default:
+					p.nextToken()
+					param.Default = p.parseExpression(LOWEST)
+				}
+			} else if hasDefault {
+				p.report(name, fmt.Sprintf("required parameter %q cannot follow a parameter with a default", name.Literal))
+			}
+			parameters = append(parameters, param)
+		} else {
+			// Keep the closing delimiter in lookahead so we can still parse the body.
+			for !p.peekTokenIs(token.RPAREN) && !p.peekTokenIs(token.COMMA) {
+				if p.peekTokenIs(token.EOF) || p.peekTokenIs(token.LBRACE) || p.peekTokenIs(token.RBRACE) {
+					return nil
+				}
+				p.nextToken()
+			}
+		}
+		if !p.peekTokenIs(token.COMMA) {
+			break
+		}
 		p.nextToken()
-		p.nextToken()
-
-		ident := &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
-		identifiers = append(identifiers, ident)
 	}
 
 	if !p.expectPeek(token.RPAREN) {
 		return nil
 	}
 
-	return identifiers
+	return parameters
 }
 
 func (p *Parser) parseBlockStatement() *ast.BlockStatement {
@@ -437,6 +544,9 @@ func (p *Parser) parseBlockStatement() *ast.BlockStatement {
 		p.nextToken()
 	}
 
+	if p.curTokenIs(token.EOF) {
+		p.report(p.curToken, fmt.Sprintf("expected '}' to close block opened at %s, got end of input", block.Position()))
+	}
 	return block
 }
 
@@ -493,8 +603,7 @@ func (p *Parser) parseIntegerLiteral() ast.Expression {
 	value, err := strconv.ParseInt(p.curToken.Literal, 0, 64)
 
 	if err != nil {
-		msg := fmt.Sprintf("could not parse %q as integer", p.curToken.Literal)
-		p.errors = append(p.errors, msg)
+		p.report(p.curToken, fmt.Sprintf("invalid or out-of-range integer literal %q", p.curToken.Literal))
 
 		return nil
 	}
@@ -508,8 +617,7 @@ func (p *Parser) parseFloatLiteral() ast.Expression {
 	lit := &ast.FloatLiteral{Token: p.curToken}
 	value, err := strconv.ParseFloat(p.curToken.Literal, 64)
 	if err != nil || math.IsInf(value, 0) {
-		msg := fmt.Sprintf("could not parse %q as float", p.curToken.Literal)
-		p.errors = append(p.errors, msg)
+		p.report(p.curToken, fmt.Sprintf("invalid or out-of-range floating-point literal %q", p.curToken.Literal))
 		return nil
 	}
 	lit.Value = value
@@ -551,12 +659,17 @@ func (p *Parser) expectPeek(t token.Type) bool {
 }
 
 func (p *Parser) peekError(t token.Type) {
-	msg := fmt.Sprintf("expected next token to be %s, got %s instead",
-		t, p.peekToken.Type)
-	p.errors = append(p.errors, msg)
+	expected := fmt.Sprintf("%q", t)
+	if t == token.IDENT {
+		expected = "an identifier"
+	}
+	p.report(p.peekToken, fmt.Sprintf("expected %s, got %s", expected, describeToken(p.peekToken)))
 }
 
 func (p *Parser) nextToken() {
 	p.curToken = p.peekToken
+	if p.curToken.Type == token.ILLEGAL {
+		p.report(p.curToken, p.curToken.LexError)
+	}
 	p.peekToken = p.l.NextToken()
 }

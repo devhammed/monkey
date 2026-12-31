@@ -26,12 +26,17 @@ func init() {
 				step = s.Value
 			}
 
-			i := start.Value
+			if step <= 0 {
+				return newError("range: step must be positive, got %d", step)
+			}
 			var arr []object.Object
-
-			for i < end.Value {
+			for i := start.Value; i < end.Value; {
 				arr = append(arr, &object.Integer{Value: i})
-				i = i + step
+				next := i + step
+				if next <= i {
+					break
+				}
+				i = next
 			}
 
 			return &object.Array{Elements: arr}
@@ -103,13 +108,17 @@ func init() {
 				return newError("%s", err.Error())
 			}
 			if !isCallable(args[1]) {
-				return newError("second argument to `array_map` must be callable, got %s", args[1].Type())
+				return newError("array_map: second argument must be callable, got %s", args[1].Type())
 			}
 
 			arr := args[0].(*object.Array)
 			elements := make([]object.Object, len(arr.Elements))
 			for i, element := range arr.Elements {
-				elements[i] = applyFunction(args[1], []object.Object{element, &object.Integer{Value: int64(i)}}, env, "")
+				value := applyFunction(args[1], []object.Object{element, &object.Integer{Value: int64(i)}}, env, object.CallFrame{Name: "array_map callback"})
+				if isRaisedError(value) {
+					return value
+				}
+				elements[i] = value
 			}
 			return &object.Array{Elements: elements}
 		},
@@ -121,11 +130,14 @@ func init() {
 				return newError("%s", err.Error())
 			}
 			if !isCallable(args[1]) {
-				return newError("second argument to `array_each` must be callable, got %s", args[1].Type())
+				return newError("array_each: second argument must be callable, got %s", args[1].Type())
 			}
 
 			for i, element := range args[0].(*object.Array).Elements {
-				applyFunction(args[1], []object.Object{element, &object.Integer{Value: int64(i)}}, env, "")
+				value := applyFunction(args[1], []object.Object{element, &object.Integer{Value: int64(i)}}, env, object.CallFrame{Name: "array_each callback"})
+				if isRaisedError(value) {
+					return value
+				}
 			}
 			return NULL
 		},
@@ -143,7 +155,7 @@ func init() {
 			}
 
 			if !isCallable(args[1]) {
-				return newError("second argument to `array_reduce` must be callable, got %s",
+				return newError("array_reduce: second argument must be callable, got %s",
 					args[1].Type())
 			}
 
@@ -152,7 +164,10 @@ func init() {
 			acc := args[2]
 
 			for i := range elements {
-				acc = applyFunction(acc, []object.Object{acc, elements[i], &object.Integer{Value: int64(i)}}, env, "")
+				acc = applyFunction(args[1], []object.Object{acc, elements[i], &object.Integer{Value: int64(i)}}, env, object.CallFrame{Name: "array_reduce callback"})
+				if isRaisedError(acc) {
+					return acc
+				}
 			}
 
 			return acc

@@ -1,5 +1,7 @@
 package token
 
+import "fmt"
+
 // Type represents a type of token
 type Type string
 
@@ -88,6 +90,11 @@ const (
 	// RETURN is a return statement token
 	RETURN Type = "RETURN"
 
+	TRY     Type = "TRY"
+	CATCH   Type = "CATCH"
+	FINALLY Type = "FINALLY"
+	THROW   Type = "THROW"
+
 	// STRING represents a string literal
 	STRING Type = "STRING"
 
@@ -107,21 +114,42 @@ const (
 	DOT Type = "."
 )
 
-// Token represents a single token
+// Position identifies a source location. Lines and columns start at 1.
+type Position struct {
+	File   string
+	Line   int
+	Column int
+}
+
+func (p Position) String() string {
+	if p.File != "" {
+		return fmt.Sprintf("%s:%d:%d", p.File, p.Line, p.Column)
+	}
+	return fmt.Sprintf("%d:%d", p.Line, p.Column)
+}
+
+// Token represents a single token.
 type Token struct {
-	Type    Type
-	Literal string
+	Type       Type
+	Literal    string
+	Position   Position
+	LexError   string // Set on illegal tokens.
+	Incomplete bool   // A token that ran out of input before its closing delimiter.
 }
 
 // keywords map are the supported language keywords
 var keywords = map[string]Type{
-	"fn":     FUNCTION,
-	"true":   TRUE,
-	"false":  FALSE,
-	"null":   NULL,
-	"if":     IF,
-	"else":   ELSE,
-	"return": RETURN,
+	"fn":      FUNCTION,
+	"true":    TRUE,
+	"false":   FALSE,
+	"null":    NULL,
+	"if":      IF,
+	"else":    ELSE,
+	"return":  RETURN,
+	"try":     TRY,
+	"catch":   CATCH,
+	"finally": FINALLY,
+	"throw":   THROW,
 }
 
 // LookupIdent checks if a string is an identifier

@@ -9,6 +9,7 @@ import (
 // Node interface represents a single node
 type Node interface {
 	TokenLiteral() string
+	Position() token.Position
 	String() string
 }
 
@@ -38,6 +39,13 @@ func (p *Program) TokenLiteral() string {
 	return ""
 }
 
+func (p *Program) Position() token.Position {
+	if len(p.Statements) > 0 {
+		return p.Statements[0].Position()
+	}
+	return token.Position{}
+}
+
 func (p *Program) String() string {
 	var out bytes.Buffer
 
@@ -59,6 +67,8 @@ func (i *Identifier) TokenLiteral() string {
 	return i.Token.Literal
 }
 
+func (i *Identifier) Position() token.Position { return i.Token.Position }
+
 func (i *Identifier) String() string {
 	return i.Value
 }
@@ -73,6 +83,8 @@ func (rs *ReturnStatement) statementNode() {}
 func (rs *ReturnStatement) TokenLiteral() string {
 	return rs.Token.Literal
 }
+
+func (rs *ReturnStatement) Position() token.Position { return rs.Token.Position }
 
 func (rs *ReturnStatement) String() string {
 	var out bytes.Buffer
@@ -98,6 +110,8 @@ func (es *ExpressionStatement) TokenLiteral() string {
 	return es.Token.Literal
 }
 
+func (es *ExpressionStatement) Position() token.Position { return es.Token.Position }
+
 func (es *ExpressionStatement) String() string {
 	if es.Expression != nil {
 		return es.Expression.String()
@@ -122,6 +136,8 @@ func (fl *FloatLiteral) TokenLiteral() string {
 	return fl.Token.Literal
 }
 
+func (fl *FloatLiteral) Position() token.Position { return fl.Token.Position }
+
 func (fl *FloatLiteral) String() string {
 	return fl.Token.Literal
 }
@@ -131,6 +147,8 @@ func (il *IntegerLiteral) expressionNode() {}
 func (il *IntegerLiteral) TokenLiteral() string {
 	return il.Token.Literal
 }
+
+func (il *IntegerLiteral) Position() token.Position { return il.Token.Position }
 
 func (il *IntegerLiteral) String() string {
 	return il.Token.Literal
@@ -147,6 +165,8 @@ func (pe *PrefixExpression) expressionNode() {}
 func (pe *PrefixExpression) TokenLiteral() string {
 	return pe.Token.Literal
 }
+
+func (pe *PrefixExpression) Position() token.Position { return pe.Token.Position }
 
 func (pe *PrefixExpression) String() string {
 	var out bytes.Buffer
@@ -172,6 +192,8 @@ func (oe *InfixExpression) TokenLiteral() string {
 	return oe.Token.Literal
 }
 
+func (oe *InfixExpression) Position() token.Position { return oe.Token.Position }
+
 func (oe *InfixExpression) String() string {
 	var out bytes.Buffer
 
@@ -195,6 +217,8 @@ func (b *Boolean) TokenLiteral() string {
 	return b.Token.Literal
 }
 
+func (b *Boolean) Position() token.Position { return b.Token.Position }
+
 func (b *Boolean) String() string {
 	return b.Token.Literal
 }
@@ -208,6 +232,8 @@ func (b *Null) expressionNode() {}
 func (b *Null) TokenLiteral() string {
 	return b.Token.Literal
 }
+
+func (b *Null) Position() token.Position { return b.Token.Position }
 
 func (b *Null) String() string {
 	return b.Token.Literal
@@ -225,6 +251,8 @@ func (ie *IfExpression) expressionNode() {}
 func (ie *IfExpression) TokenLiteral() string {
 	return ie.Token.Literal
 }
+
+func (ie *IfExpression) Position() token.Position { return ie.Token.Position }
 
 func (ie *IfExpression) String() string {
 	var out bytes.Buffer
@@ -253,6 +281,8 @@ func (bs *BlockStatement) TokenLiteral() string {
 	return bs.Token.Literal
 }
 
+func (bs *BlockStatement) Position() token.Position { return bs.Token.Position }
+
 func (bs *BlockStatement) String() string {
 	var out bytes.Buffer
 
@@ -263,9 +293,21 @@ func (bs *BlockStatement) String() string {
 	return out.String()
 }
 
+type Parameter struct {
+	Name    *Identifier
+	Default Expression
+}
+
+func (p Parameter) String() string {
+	if p.Default == nil {
+		return p.Name.String()
+	}
+	return p.Name.String() + " = " + p.Default.String()
+}
+
 type FunctionLiteral struct {
 	Token      token.Token // The 'fn' token
-	Parameters []*Identifier
+	Parameters []Parameter
 	Body       *BlockStatement
 }
 
@@ -274,6 +316,8 @@ func (fl *FunctionLiteral) expressionNode() {}
 func (fl *FunctionLiteral) TokenLiteral() string {
 	return fl.Token.Literal
 }
+
+func (fl *FunctionLiteral) Position() token.Position { return fl.Token.Position }
 
 func (fl *FunctionLiteral) String() string {
 	var out bytes.Buffer
@@ -304,6 +348,8 @@ func (ce *CallExpression) TokenLiteral() string {
 	return ce.Token.Literal
 }
 
+func (ce *CallExpression) Position() token.Position { return ce.Token.Position }
+
 func (ce *CallExpression) String() string {
 	var out bytes.Buffer
 	var args []string
@@ -327,7 +373,9 @@ type StringLiteral struct {
 
 func (sl *StringLiteral) expressionNode()      {}
 func (sl *StringLiteral) TokenLiteral() string { return sl.Token.Literal }
-func (sl *StringLiteral) String() string       { return sl.Token.Literal }
+
+func (sl *StringLiteral) Position() token.Position { return sl.Token.Position }
+func (sl *StringLiteral) String() string           { return sl.Token.Literal }
 
 type ArrayLiteral struct {
 	Token    token.Token // the '[' token
@@ -336,6 +384,8 @@ type ArrayLiteral struct {
 
 func (al *ArrayLiteral) expressionNode()      {}
 func (al *ArrayLiteral) TokenLiteral() string { return al.Token.Literal }
+
+func (al *ArrayLiteral) Position() token.Position { return al.Token.Position }
 func (al *ArrayLiteral) String() string {
 	var out bytes.Buffer
 	var elements []string
@@ -363,6 +413,8 @@ func (ie *IndexExpression) TokenLiteral() string {
 	return ie.Token.Literal
 }
 
+func (ie *IndexExpression) Position() token.Position { return ie.Token.Position }
+
 func (ie *IndexExpression) String() string {
 	var out bytes.Buffer
 
@@ -385,6 +437,8 @@ func (hl *HashLiteral) expressionNode() {}
 func (hl *HashLiteral) TokenLiteral() string {
 	return hl.Token.Literal
 }
+
+func (hl *HashLiteral) Position() token.Position { return hl.Token.Position }
 
 func (hl *HashLiteral) String() string {
 	var out bytes.Buffer
@@ -416,6 +470,8 @@ func (ae *AssignmentExpression) TokenLiteral() string {
 	return ae.Token.Literal
 }
 
+func (ae *AssignmentExpression) Position() token.Position { return ae.Token.Position }
+
 // String returns a stringified version of the AST for debugging
 func (ae *AssignmentExpression) String() string {
 	var out bytes.Buffer
@@ -425,6 +481,48 @@ func (ae *AssignmentExpression) String() string {
 	out.WriteString(" " + ae.Value.String() + ";")
 
 	return out.String()
+}
+
+type TryStatement struct {
+	Token     token.Token
+	Body      *BlockStatement
+	CatchName *Identifier
+	Catch     *BlockStatement
+	Finally   *BlockStatement
+}
+
+func (s *TryStatement) statementNode()           {}
+func (s *TryStatement) TokenLiteral() string     { return s.Token.Literal }
+func (s *TryStatement) Position() token.Position { return s.Token.Position }
+func (s *TryStatement) String() string {
+	var out strings.Builder
+	out.WriteString("try { " + s.Body.String() + " }")
+	if s.Catch != nil {
+		out.WriteString(" catch")
+		if s.CatchName != nil {
+			out.WriteString(" (" + s.CatchName.String() + ")")
+		}
+		out.WriteString(" { " + s.Catch.String() + " }")
+	}
+	if s.Finally != nil {
+		out.WriteString(" finally { " + s.Finally.String() + " }")
+	}
+	return out.String()
+}
+
+type ThrowStatement struct {
+	Token token.Token
+	Value Expression
+}
+
+func (s *ThrowStatement) statementNode()           {}
+func (s *ThrowStatement) TokenLiteral() string     { return s.Token.Literal }
+func (s *ThrowStatement) Position() token.Position { return s.Token.Position }
+func (s *ThrowStatement) String() string {
+	if s.Value == nil {
+		return s.TokenLiteral()
+	}
+	return s.TokenLiteral() + " " + s.Value.String() + ";"
 }
 
 // Comment is a comment
@@ -437,6 +535,8 @@ func (c *Comment) statementNode() {}
 
 // TokenLiteral prints the literal value of the token associated with this node
 func (c *Comment) TokenLiteral() string { return c.Token.Literal }
+
+func (c *Comment) Position() token.Position { return c.Token.Position }
 
 // String returns a stringified version of the AST for debugging
 func (c *Comment) String() string {

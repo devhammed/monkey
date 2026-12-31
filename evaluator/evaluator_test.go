@@ -217,6 +217,42 @@ return 1;
 	}
 }
 
+func TestFunctionParameterDefaults(t *testing.T) {
+	for _, tc := range []struct{ name, source, want string }{
+		{"omitted and explicit", `f = fn(str, depth = 512) { [str, depth] }; [f("x"), f("x", 64), f("x", null)]`, "[[x, 512], [x, 64], [x, null]]"},
+		{"earlier parameters and closure", `base = 2; f = fn(x = base, y = x * 3, z = y + x) { z }; [f(), f(4)]`, "[8, 16]"},
+		{"evaluated per call and only when omitted", `count = [0]; next = fn() { count[0] = count[0] + 1; count[0] }; f = fn(x = next()) { x }; [f(), f(99), f(), count[0]]`, "[1, 99, 2, 2]"},
+		{"mutable defaults are fresh", `f = fn(items = []) { array_push(items, 1); len(items) }; [f(), f()]`, "[1, 1]"},
+		{"arguments contains only supplied values", `f = fn(x, y = 512) { [y, len(arguments)] }; [f(0), f(0, 32, 99)]`, "[[512, 1], [32, 3]]"},
+		{"wrapper around builtin", `decode = fn(str, depth = 512) { json_decode(str, depth) }; decode("[42]")[0]`, "42"},
+		{"callback", `array_map([2], fn(x, i, factor = 3) { x * factor })`, "[6]"},
+		{"missing required parameter", `f = fn(x, y = 512) { y }; try { f() } catch (err) { err.message }`, "f: expected at least 1 argument (0 given)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := Run(tc.source, "test.monkey", "", true, object.NewEnvironment())
+			if result == nil || result.Inspect() != tc.want {
+				t.Fatalf("expected %q, got %v", tc.want, result)
+			}
+		})
+	}
+}
+
+func TestFunctionDefaultErrorPreservesLocation(t *testing.T) {
+	const source = "f = fn(str,\n  depth = missing\n) { depth };\ntry { f(\"input\"); } catch (err) { err }"
+	result := Run(source, "test.monkey", "", true, object.NewEnvironment())
+	failure, ok := result.(*object.Error)
+	if !ok {
+		t.Fatalf("expected a caught error, got %v", result)
+	}
+	if _, raised := object.AsRaisedError(failure); raised {
+		t.Fatal("default expression error escaped catch")
+	}
+	want := "test.monkey:2:11: RuntimeError: identifier not found: missing\n  called from test.monkey:4:8 (f)"
+	if got := failure.Inspect(); got != want {
+		t.Fatalf("expected %q, got %q", want, got)
+	}
+}
+
 func TestFunctionObject(t *testing.T) {
 	input := "fn(x) { x + 2; };"
 	evaluated := testEval(input)
@@ -307,8 +343,8 @@ func TestBuiltinFunctions(t *testing.T) {
 		{`len("")`, 0},
 		{`len("four")`, 4},
 		{`len("hello world")`, 11},
-		{`len(1)`, "argument to `len` not supported, got INTEGER"},
-		{`len("one", "two")`, "ArgumentError: len() takes exactly 1 argument (2 given)"},
+		{`len(1)`, "len: expected an ARRAY or a STRING, got INTEGER"},
+		{`len("one", "two")`, "len: expected exactly 1 argument (2 given)"},
 	}
 
 	for _, tt := range tests {

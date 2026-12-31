@@ -2,7 +2,10 @@ package lexer
 
 import (
 	"bytes"
+	"fmt"
 	"monkey/token"
+	"strings"
+	"unicode/utf8"
 )
 
 // Lexer is a source code lexing struct
@@ -11,12 +14,17 @@ type Lexer struct {
 	position     int
 	readPosition int
 	ch           byte
+	location     token.Position
 }
 
 // New creates a new instance of Lexer
 func New(input string) *Lexer {
-	l := &Lexer{input: input}
+	return NewSource(input, "")
+}
 
+// NewSource creates a lexer that records the source name on every token.
+func NewSource(input, file string) *Lexer {
+	l := &Lexer{input: input, location: token.Position{File: file, Line: 1, Column: 1}}
 	l.readChar()
 
 	return l
@@ -27,15 +35,16 @@ func (l *Lexer) newToken(tokenType token.Type) token.Token {
 }
 
 // NextToken returns the next character in source code stream
-func (l *Lexer) NextToken() token.Token {
-	var tok token.Token
-
+func (l *Lexer) NextToken() (tok token.Token) {
 	l.skipWhitespace()
+	start := l.location
+	defer func() { tok.Position = start }()
 
 	switch l.ch {
 	case '#':
 		tok.Type = token.HASH
 		tok.Literal = l.readLine()
+		return tok
 	case '.':
 		tok = l.newToken(token.DOT)
 	case '=':
@@ -86,12 +95,20 @@ func (l *Lexer) NextToken() token.Token {
 		fallthrough
 	case '"':
 		tok.Type = token.STRING
-		tok.Literal = l.readString()
+		tok.Literal, tok.LexError = l.readString()
+		if tok.LexError != "" {
+			tok.Type = token.ILLEGAL
+			tok.Incomplete = l.position == len(l.input)
+		}
 	case ':':
 		tok = l.newToken(token.COLON)
 	case 0:
-		tok.Literal = ""
-		tok.Type = token.EOF
+		if l.position == len(l.input) {
+			tok.Type = token.EOF
+			return tok
+		}
+		tok = l.newToken(token.ILLEGAL)
+		tok.LexError = "unexpected NUL character"
 	default:
 		if l.isLetter() {
 			tok.Literal = l.readIdentifier()
@@ -102,9 +119,7 @@ func (l *Lexer) NextToken() token.Token {
 
 		if l.isDigit() {
 			tok.Literal = l.readNumber()
-			if bytes.Contains([]byte(tok.Literal), []byte(".")) ||
-				bytes.Contains([]byte(tok.Literal), []byte("e")) ||
-				bytes.Contains([]byte(tok.Literal), []byte("E")) {
+			if strings.ContainsAny(tok.Literal, ".eE") {
 				tok.Type = token.FLOAT
 			} else {
 				tok.Type = token.INT
@@ -113,7 +128,14 @@ func (l *Lexer) NextToken() token.Token {
 			return tok
 		}
 
-		tok = l.newToken(token.ILLEGAL)
+		_, size := utf8.DecodeRuneInString(l.input[l.position:])
+		tok.Type = token.ILLEGAL
+		tok.Literal = l.input[l.position : l.position+size]
+		tok.LexError = fmt.Sprintf("unexpected character %q", tok.Literal)
+		for i := 0; i < size; i++ {
+			l.readChar()
+		}
+		return tok
 	}
 
 	l.readChar()
@@ -133,7 +155,7 @@ func (l *Lexer) readLine() string {
 	for {
 		l.readChar()
 
-		if l.ch == '\r' || l.ch == '\n' || l.ch == 0 {
+		if l.ch == '\r' || l.ch == '\n' || l.position == len(l.input) {
 			break
 		}
 	}
@@ -141,15 +163,23 @@ func (l *Lexer) readLine() string {
 	return l.input[position:l.position]
 }
 
-func (l *Lexer) readString() string {
+func (l *Lexer) readString() (string, string) {
 	ch := l.ch
 	var b bytes.Buffer
+	var message string
 
 	for {
 		l.readChar()
 
-		// Support some basic escapes like \"
+		if l.position == len(l.input) {
+			return b.String(), "unterminated string literal"
+		}
+
 		if l.ch == '\\' {
+			if l.readPosition == len(l.input) {
+				l.readChar()
+				return b.String(), "unterminated string literal"
+			}
 			switch l.peekChar() {
 			case '"':
 				b.WriteByte('"')
@@ -163,22 +193,25 @@ func (l *Lexer) readString() string {
 				b.WriteByte('\t')
 			case '\\':
 				b.WriteByte('\\')
+			default:
+				if message == "" {
+					escaped, _ := utf8.DecodeRuneInString(l.input[l.readPosition:])
+					message = fmt.Sprintf("unsupported escape sequence \\%c in string literal", escaped)
+				}
 			}
-
-			// Skip over the '\\' and the matched single escape char
 			l.readChar()
 
 			continue
 		}
 
-		if l.ch == ch || l.ch == 0 {
+		if l.ch == ch {
 			break
 		}
 
 		b.WriteByte(l.ch)
 	}
 
-	return b.String()
+	return b.String(), message
 }
 
 func (l *Lexer) readNumber() string {
@@ -201,20 +234,14 @@ func (l *Lexer) readNumber() string {
 		if exponentEnd < len(l.input) && (l.input[exponentEnd] == '+' || l.input[exponentEnd] == '-') {
 			exponentEnd++
 		}
-		if exponentEnd < len(l.input) && l.isDigitAt(l.input[exponentEnd]) {
-			end = exponentEnd + 1
-			for end < len(l.input) && l.isDigitAt(l.input[end]) {
-				end++
-			}
+		end = exponentEnd
+		for end < len(l.input) && l.isDigitAt(l.input[end]) {
+			end++
 		}
 	}
 
-	l.position = end
-	l.readPosition = end + 1
-	if end >= len(l.input) {
-		l.ch = 0
-	} else {
-		l.ch = l.input[end]
+	for l.position < end {
+		l.readChar()
 	}
 
 	return l.input[position:end]
@@ -235,14 +262,31 @@ func (l *Lexer) readIdentifier() string {
 }
 
 func (l *Lexer) readChar() {
-	if l.readPosition >= len(l.input) {
-		l.ch = 0
-	} else {
-		l.ch = l.input[l.readPosition]
+	if l.readPosition > len(l.input) {
+		return
 	}
-
+	if l.readPosition > 0 {
+		switch l.ch {
+		case '\r':
+			l.location.Line++
+			l.location.Column = 1
+		case '\n':
+			if l.position == 0 || l.input[l.position-1] != '\r' {
+				l.location.Line++
+			}
+			l.location.Column = 1
+		default:
+			if utf8.RuneStart(l.ch) {
+				l.location.Column++
+			}
+		}
+	}
 	l.position = l.readPosition
 	l.readPosition++
+	l.ch = 0
+	if l.position < len(l.input) {
+		l.ch = l.input[l.position]
+	}
 }
 
 func (l *Lexer) peekChar() byte {

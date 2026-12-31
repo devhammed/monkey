@@ -3,49 +3,73 @@ package repl
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"monkey/evaluator"
 	"monkey/object"
 	"os"
 	"os/user"
+	"strings"
 )
 
 // Start is the repl loop function
 func Start() {
 	cwd, err := os.Getwd()
 	if err != nil {
-		panic(err)
+		fmt.Fprintf(os.Stderr, "cannot determine the current directory: %v\n", err)
+		return
 	}
-	currentUser, err := user.Current()
-
-	if err != nil {
-		panic(err)
+	name := "there"
+	if currentUser, err := user.Current(); err == nil {
+		name = currentUser.Username
 	}
 
 	fmt.Printf(
 		"Hello %s! This is the Monkey %s programming language!\n",
-		currentUser.Username,
+		name,
 		evaluator.VERSION.Value,
 	)
 
 	fmt.Println("Feel free to type in commands.")
 
+	run(os.Stdin, os.Stdout, os.Stderr, cwd)
+}
+
+func run(in io.Reader, out, errOut io.Writer, cwd string) {
 	env := object.NewEnvironment()
-	scanner := bufio.NewScanner(os.Stdin)
+	scanner := bufio.NewScanner(in)
+	var source strings.Builder
+	var pending *object.Error
 
 	for {
-		fmt.Print(">> ")
-
-		scanned := scanner.Scan()
-
-		if !scanned {
+		if pending != nil {
+			fmt.Fprint(out, ".. ")
+		} else {
+			fmt.Fprint(out, ">> ")
+		}
+		if !scanner.Scan() {
+			if err := scanner.Err(); err != nil {
+				fmt.Fprintf(errOut, "cannot read REPL input: %v\n", err)
+			} else if pending != nil {
+				fmt.Fprintln(errOut, pending.Inspect())
+			}
 			return
 		}
-
-		line := scanner.Text()
-		evaluated := evaluator.Run(line, "__REPL__", cwd, true, env)
-
-		if evaluated != nil {
-			fmt.Println(evaluated.Inspect())
+		if source.Len() > 0 {
+			source.WriteByte('\n')
+		}
+		source.WriteString(scanner.Text())
+		result := evaluator.Run(source.String(), "__REPL__", cwd, true, env)
+		failure, failed := object.AsRaisedError(result)
+		if failed && failure.NeedsMoreInput() {
+			pending = failure
+			continue
+		}
+		pending = nil
+		source.Reset()
+		if failed {
+			fmt.Fprintln(errOut, failure.Inspect())
+		} else if result != nil {
+			fmt.Fprintln(out, result.Inspect())
 		}
 	}
 }

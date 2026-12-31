@@ -17,12 +17,19 @@ func Check(name string, args []object.Object, checks ...CheckFunc) error {
 	return nil
 }
 
+func argumentWord(n int) string {
+	if n == 1 {
+		return "argument"
+	}
+	return "arguments"
+}
+
 func ExactArgs(n int) CheckFunc {
 	return func(name string, args []object.Object) error {
 		if len(args) != n {
 			return fmt.Errorf(
-				"ArgumentError: %s() takes exactly %d argument (%d given)",
-				name, n, len(args),
+				"%s: expected exactly %d %s (%d given)",
+				name, n, argumentWord(n), len(args),
 			)
 		}
 
@@ -34,8 +41,8 @@ func MinimumArgs(n int) CheckFunc {
 	return func(name string, args []object.Object) error {
 		if len(args) < n {
 			return fmt.Errorf(
-				"ArgumentError: %s() takes a minimum %d arguments (%d given)",
-				name, n, len(args),
+				"%s: expected at least %d %s (%d given)",
+				name, n, argumentWord(n), len(args),
 			)
 		}
 
@@ -47,7 +54,7 @@ func RangeOfArgs(n, m int) CheckFunc {
 	return func(name string, args []object.Object) error {
 		if len(args) < n || len(args) > m {
 			return fmt.Errorf(
-				"ArgumentError: %s() takes at least %d arguments and at most %d (%d given)",
+				"%s: expected between %d and %d arguments (%d given)",
 				name, n, m, len(args),
 			)
 		}
@@ -56,12 +63,15 @@ func RangeOfArgs(n, m int) CheckFunc {
 	}
 }
 
+// AnyType tells WithTypes to skip validation for that argument.
+const AnyType object.Type = ""
+
 func WithTypes(types ...object.Type) CheckFunc {
 	return func(name string, args []object.Object) error {
 		for i, t := range types {
-			if i < len(args) && args[i].Type() != t {
+			if t != AnyType && i < len(args) && args[i].Type() != t {
 				return fmt.Errorf(
-					"TypeError: %s() expected argument #%d to be `%s` got `%s`",
+					"%s: expected argument #%d to be `%s`, got `%s`",
 					name, i+1, t, args[i].Type(),
 				)
 			}
@@ -76,7 +86,7 @@ func AllOfType(t object.Type) CheckFunc {
 		for i, arg := range args {
 			if arg.Type() != t {
 				return fmt.Errorf(
-					"TypeError: %s() expected argument #%d to be `%s` got `%s`",
+					"%s: expected argument #%d to be `%s`, got `%s`",
 					name, i+1, t, arg.Type(),
 				)
 			}

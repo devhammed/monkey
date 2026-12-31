@@ -6,7 +6,9 @@ import (
 	"monkey/lexer"
 	"monkey/object"
 	"monkey/parser"
+	"monkey/token"
 	"monkey/typing"
+	"path/filepath"
 )
 
 var (
@@ -25,20 +27,10 @@ func Run(
 	isMain bool,
 	env *object.Environment,
 ) object.Object {
-	l := lexer.New(code)
-	p := parser.New(l)
+	p := parser.New(lexer.NewSource(code, file))
 	program := p.ParseProgram()
-	errors := p.Errors()
-
-	if len(errors) != 0 {
-		fmt.Println("Woops! We ran into some monkey business here!")
-		fmt.Println(" parser errors:")
-
-		for _, msg := range errors {
-			fmt.Println("\t" + msg)
-		}
-
-		return nil
+	if issues := p.Diagnostics(); len(issues) > 0 {
+		return &object.Error{Diagnostic: issues[0], Additional: issues[1:]}
 	}
 
 	for name, value := range superGlobals {
@@ -51,11 +43,27 @@ func Run(
 	env.Set("FILE", &object.String{Value: file}, object.BindingOptions{SuperGlobal: true})
 	env.Set("DIR", &object.String{Value: dir}, object.BindingOptions{SuperGlobal: true})
 
+	// Register an entry script while it runs so requiring itself does not run it again.
+	if isMain && filepath.IsAbs(file) {
+		key := moduleCacheKey(file)
+		env.CacheModule(key, nil)
+		result := Eval(program, env)
+		cacheModuleResult(env, key, result)
+		return result
+	}
 	return Eval(program, env)
 }
 
 // Eval evaluates the AST passed
 func Eval(node ast.Node, env *object.Environment) object.Object {
+	result := evalNode(node, env)
+	if failure, ok := object.AsRaisedError(result); ok && node != nil {
+		return failure.At(node.Position())
+	}
+	return result
+}
+
+func evalNode(node ast.Node, env *object.Environment) object.Object {
 	switch node := node.(type) {
 	// Statements
 	case *ast.Program:
@@ -64,6 +72,18 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		return Eval(node.Expression, env)
 	case *ast.BlockStatement:
 		return evalBlockStatement(node, env)
+
+	case *ast.TryStatement:
+		return evalTryStatement(node, env)
+	case *ast.ThrowStatement:
+		value := Eval(node.Value, env)
+		if isAbrupt(value) {
+			return value
+		}
+		if failure, ok := value.(*object.Error); ok {
+			return failure.Raise()
+		}
+		return newError("throw: expected an ERROR, got %s; use error(message, [kind]) to create one", value.Type())
 
 	// Expressions
 	case *ast.StringLiteral:
@@ -79,7 +99,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 	case *ast.PrefixExpression:
 		right := Eval(node.Right, env)
 
-		if isError(right) {
+		if isAbrupt(right) {
 			return right
 		}
 
@@ -87,13 +107,13 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 	case *ast.InfixExpression:
 		left := Eval(node.Left, env)
 
-		if isError(left) {
+		if isAbrupt(left) {
 			return left
 		}
 
 		right := Eval(node.Right, env)
 
-		if isError(right) {
+		if isAbrupt(right) {
 			return right
 		}
 
@@ -103,7 +123,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 	case *ast.ReturnStatement:
 		val := Eval(node.ReturnValue, env)
 
-		if isError(val) {
+		if isAbrupt(val) {
 			return val
 		}
 
@@ -111,33 +131,27 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 	case *ast.Identifier:
 		return evalIdentifier(node, env)
 	case *ast.FunctionLiteral:
-		params := node.Parameters
-		body := node.Body
-
-		return &object.Function{Parameters: params, Env: env, Body: body}
+		return &object.Function{Parameters: node.Parameters, Env: env, Body: node.Body}
 	case *ast.CallExpression:
 		function := Eval(node.Function, env)
-		name := ""
-
-		if ident, ok := node.Function.(*ast.Identifier); ok {
-			name = ident.Value
-		}
-
-		if isError(function) {
+		if isAbrupt(function) {
 			return function
 		}
 
 		args := evalExpressions(node.Arguments, env)
 
-		if len(args) == 1 && isError(args[0]) {
+		if len(args) == 1 && isAbrupt(args[0]) {
 			return args[0]
 		}
 
-		return applyFunction(function, args, env, name)
+		return applyFunction(function, args, env, object.CallFrame{
+			Position: node.Position(),
+			Name:     callTargetName(node.Function),
+		})
 	case *ast.ArrayLiteral:
 		elements := evalExpressions(node.Elements, env)
 
-		if len(elements) == 1 && isError(elements[0]) {
+		if len(elements) == 1 && isAbrupt(elements[0]) {
 			return elements[0]
 		}
 
@@ -147,13 +161,13 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 	case *ast.IndexExpression:
 		left := Eval(node.Left, env)
 
-		if isError(left) {
+		if isAbrupt(left) {
 			return left
 		}
 
 		index := Eval(node.Index, env)
 
-		if isError(index) {
+		if isAbrupt(index) {
 			return index
 		}
 
@@ -161,13 +175,13 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 	case *ast.AssignmentExpression:
 		value := Eval(node.Value, env)
 
-		if isError(value) {
+		if isAbrupt(value) {
 			return value
 		}
 
 		if ident, ok := node.Left.(*ast.Identifier); ok {
 			if v, ok := env.Get(ident.Value); ok && v.SuperGlobal {
-				return newError("cannot reassign a superglobal")
+				return newError("cannot reassign superglobal %s", ident.Value)
 			}
 
 			if immutable, ok := value.(object.Immutable); ok {
@@ -182,14 +196,14 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if ie, ok := node.Left.(*ast.IndexExpression); ok {
 			obj := Eval(ie.Left, env)
 
-			if isError(obj) {
+			if isAbrupt(obj) {
 				return obj
 			}
 
 			if array, ok := obj.(*object.Array); ok {
 				index := Eval(ie.Index, env)
 
-				if isError(index) {
+				if isAbrupt(index) {
 					return index
 				}
 
@@ -199,7 +213,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 					}
 					array.Elements[idx.Value] = value
 				} else {
-					return newError("cannot index array with %#v", index)
+					return newError("array index must be an INTEGER, got %s", index.Type())
 				}
 
 				return NULL
@@ -208,7 +222,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 			if hash, ok := obj.(*object.Hash); ok {
 				key := Eval(ie.Index, env)
 
-				if isError(key) {
+				if isAbrupt(key) {
 					return key
 				}
 
@@ -224,26 +238,20 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 					return NULL
 				}
 
-				return newError("cannot index hash with %T", key)
+				return newError("unusable as hash key: %s", key.Type())
 			}
 
 			return newError("object type %s does not support item assignment", obj.Type())
 		}
 
-		left := Eval(node.Left, env)
-
-		if isError(left) {
-			return left
-		}
-
-		return newError("expected identifier or index expression got=%T", left)
+		return newError("left side of '=' must be a variable or an indexed item")
 	}
 
 	return nil
 }
 
 func newError(format string, a ...any) *object.Error {
-	return &object.Error{Message: fmt.Sprintf(format, a...)}
+	return &object.Error{Diagnostic: object.Diagnostic{Kind: object.RuntimeError, Message: fmt.Sprintf(format, a...)}}
 }
 
 func nativeBoolToBooleanObject(input bool) *object.Boolean {
@@ -254,12 +262,32 @@ func nativeBoolToBooleanObject(input bool) *object.Boolean {
 	return FALSE
 }
 
-func isError(obj object.Object) bool {
-	if obj != nil {
-		return obj.Type() == object.ERROR_OBJ
+func isRaisedError(obj object.Object) bool {
+	_, ok := object.AsRaisedError(obj)
+	return ok
+}
+
+func isAbrupt(obj object.Object) bool {
+	_, returning := obj.(*object.ReturnValue)
+	return returning || isRaisedError(obj)
+}
+
+func evalTryStatement(stmt *ast.TryStatement, env *object.Environment) object.Object {
+	result := Eval(stmt.Body, env)
+	if failure, ok := object.AsRaisedError(result); ok && stmt.Catch != nil {
+		catchEnv := env
+		if stmt.CatchName != nil {
+			catchEnv = object.NewCatchEnvironment(env, stmt.CatchName.Value, failure)
+		}
+		result = Eval(stmt.Catch, catchEnv)
 	}
 
-	return false
+	if stmt.Finally != nil {
+		if cleanup := Eval(stmt.Finally, env); isAbrupt(cleanup) {
+			return cleanup
+		}
+	}
+	return result
 }
 
 func isTruthy(obj object.Object) bool {
@@ -275,27 +303,67 @@ func isTruthy(obj object.Object) bool {
 	}
 }
 
-func applyFunction(fn object.Object, args []object.Object, env *object.Environment, name string) object.Object {
+func callTargetName(expr ast.Expression) string {
+	switch expr := expr.(type) {
+	case *ast.Identifier:
+		return expr.Value
+	case *ast.IndexExpression:
+		if member, ok := expr.Index.(*ast.StringLiteral); ok && expr.Token.Type == token.DOT {
+			if receiver := callTargetName(expr.Left); receiver != "" {
+				return receiver + "." + member.Value
+			}
+			return member.Value
+		}
+	}
+	return ""
+}
+
+func applyFunction(fn object.Object, args []object.Object, env *object.Environment, frame object.CallFrame) (result object.Object) {
+	if frame.Name == "" {
+		frame.Name = "anonymous"
+	}
+	defer func() {
+		if failure, ok := object.AsRaisedError(result); ok {
+			if failure.Position.Line == 0 {
+				result = failure.At(frame.Position)
+			} else {
+				result = failure.CalledFrom(frame)
+			}
+		}
+	}()
+
 	switch fn := fn.(type) {
 	case *object.Function:
-		if name == "" {
-			name = "(anonymous)"
+		required := 0
+		for _, param := range fn.Parameters {
+			if param.Default == nil {
+				required++
+			}
 		}
-
-		parametersLength := len(fn.Parameters)
-
 		if err := typing.Check(
-			name,
+			frame.Name,
 			args,
-			typing.MinimumArgs(parametersLength),
+			typing.MinimumArgs(required),
 		); err != nil {
 			return newError("%s", err.Error())
 		}
 
 		extendedEnv := object.NewEnclosedEnvironment(fn.Env)
 
-		for paramIdx, param := range fn.Parameters {
-			extendedEnv.Set(param.Value, args[paramIdx], object.BindingOptions{})
+		for i, param := range fn.Parameters {
+			var value object.Object
+			if i < len(args) {
+				value = args[i]
+			} else {
+				value = Eval(param.Default, extendedEnv)
+				if returned, ok := value.(*object.ReturnValue); ok {
+					return returned.Value
+				}
+				if isRaisedError(value) {
+					return value
+				}
+			}
+			extendedEnv.Set(param.Name.Value, value, object.BindingOptions{})
 		}
 
 		extendedEnv.Set("arguments", &object.Array{Elements: args}, object.BindingOptions{})
@@ -316,12 +384,23 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 
 func evalIndexExpression(left, index object.Object) object.Object {
 	switch {
+	case left.Type() == object.ERROR_OBJ:
+		name, ok := index.(*object.String)
+		if !ok {
+			return newError("error property name must be a STRING, got %s", index.Type())
+		}
+		if property := left.(*object.Error).Property(name.Value); property != nil {
+			return property
+		}
+		return NULL
 	case left.Type() == object.STRING_OBJ && index.Type() == object.INTEGER_OBJ:
 		return evalStringIndexExpression(left, index)
 	case left.Type() == object.ARRAY_OBJ && index.Type() == object.INTEGER_OBJ:
 		return evalArrayIndexExpression(left, index)
 	case left.Type() == object.HASH_OBJ:
 		return evalHashIndexExpression(left, index)
+	case left.Type() == object.STRING_OBJ || left.Type() == object.ARRAY_OBJ:
+		return newError("%s index must be an INTEGER, got %s", left.Type(), index.Type())
 	default:
 		return newError("index operator not supported: %s", left.Type())
 	}
@@ -335,17 +414,17 @@ func evalHashLiteral(
 
 	for keyNode, valueNode := range node.Pairs {
 		key := Eval(keyNode, env)
-		if isError(key) {
+		if isAbrupt(key) {
 			return key
 		}
 
 		hashKey, ok := key.(object.Hashable)
 		if !ok {
-			return newError("unusable as hash key: %s", key.Type())
+			return newError("unusable as hash key: %s", key.Type()).At(keyNode.Position())
 		}
 
 		value := Eval(valueNode, env)
-		if isError(value) {
+		if isAbrupt(value) {
 			return value
 		}
 
@@ -409,7 +488,7 @@ func evalExpressions(
 	for _, e := range exps {
 		evaluated := Eval(e, env)
 
-		if isError(evaluated) {
+		if isAbrupt(evaluated) {
 			return []object.Object{evaluated}
 		}
 
@@ -423,11 +502,11 @@ func evalIdentifier(
 	node *ast.Identifier,
 	env *object.Environment,
 ) object.Object {
-	if builtin, ok := builtins[node.Value]; ok {
+	val, bound := env.Get(node.Value)
+	if builtin, ok := builtins[node.Value]; ok && (!bound || !val.CatchBinding) {
 		return builtin
 	}
-
-	if val, ok := env.Get(node.Value); ok {
+	if bound {
 		return val.Value
 	}
 
@@ -437,7 +516,7 @@ func evalIdentifier(
 func evalIfExpression(ie *ast.IfExpression, env *object.Environment) object.Object {
 	condition := Eval(ie.Condition, env)
 
-	if isError(condition) {
+	if isAbrupt(condition) {
 		return condition
 	}
 
@@ -470,10 +549,17 @@ func evalInfixExpression(
 		return evalNumericInfixExpression(operator, left, right)
 	case left.Type() == object.STRING_OBJ && right.Type() == object.STRING_OBJ:
 		return evalStringInfixExpression(operator, left, right)
-	case operator == "==":
-		return nativeBoolToBooleanObject(left == right)
-	case operator == "!=":
-		return nativeBoolToBooleanObject(left != right)
+	case operator == "==" || operator == "!=":
+		equal := left == right
+		if leftError, ok := left.(*object.Error); ok {
+			if rightError, ok := right.(*object.Error); ok {
+				equal = leftError.Same(rightError)
+			}
+		}
+		if operator == "!=" {
+			equal = !equal
+		}
+		return nativeBoolToBooleanObject(equal)
 	case left.Type() != right.Type():
 		return newError("type mismatch: %s %s %s",
 			left.Type(), operator, right.Type())
@@ -533,7 +619,7 @@ func evalNumericInfixExpression(operator string, left, right object.Object) obje
 		}
 		return &object.Float{Value: leftVal * rightVal}
 	case "/":
-		if rightInteger.Value == 0 {
+		if rightVal == 0 {
 			return newError("division by zero")
 		}
 		if bothIntegers && leftInteger.Value%rightInteger.Value == 0 {
@@ -603,10 +689,10 @@ func evalProgram(program *ast.Program, env *object.Environment) object.Object {
 	for _, statement := range program.Statements {
 		result = Eval(statement, env)
 
-		switch result := result.(type) {
-		case *object.ReturnValue:
-			return result.Value
-		case *object.Error:
+		if returned, ok := result.(*object.ReturnValue); ok {
+			return returned.Value
+		}
+		if isRaisedError(result) {
 			return result
 		}
 	}
@@ -615,19 +701,15 @@ func evalProgram(program *ast.Program, env *object.Environment) object.Object {
 }
 
 func evalBlockStatement(block *ast.BlockStatement, env *object.Environment) object.Object {
-	var result object.Object
-
+	var result object.Object = NULL
 	for _, statement := range block.Statements {
-		result = Eval(statement, env)
-
-		if result != nil {
-			rt := result.Type()
-
-			if rt == object.RETURN_VALUE_OBJ || rt == object.ERROR_OBJ {
-				return result
-			}
+		value := Eval(statement, env)
+		if isAbrupt(value) {
+			return value
+		}
+		if value != nil {
+			result = value
 		}
 	}
-
 	return result
 }

@@ -19,7 +19,7 @@ func (rv *ReturnValue) Inspect() string {
 }
 
 type Function struct {
-	Parameters []*ast.Identifier
+	Parameters []ast.Parameter
 	Body       *ast.BlockStatement
 	Env        *Environment
 }

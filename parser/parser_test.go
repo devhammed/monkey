@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"monkey/ast"
 	"monkey/lexer"
+	"strings"
 	"testing"
 )
 
@@ -599,8 +600,8 @@ func TestFunctionLiteralParsing(t *testing.T) {
 			len(function.Parameters))
 	}
 
-	testLiteralExpression(t, function.Parameters[0], "x")
-	testLiteralExpression(t, function.Parameters[1], "y")
+	testLiteralExpression(t, function.Parameters[0].Name, "x")
+	testLiteralExpression(t, function.Parameters[1].Name, "y")
 
 	if len(function.Body.Statements) != 1 {
 		t.Fatalf("function.Body.Statements has not 1 statements. got=%d\n",
@@ -643,7 +644,35 @@ func TestFunctionParameterParsing(t *testing.T) {
 		}
 
 		for i, ident := range tt.expectedParams {
-			testLiteralExpression(t, function.Parameters[i], ident)
+			testLiteralExpression(t, function.Parameters[i].Name, ident)
+		}
+	}
+}
+
+func TestFunctionParameterDefaultsParsing(t *testing.T) {
+	p := New(lexer.New(`fn(str, depth = 512, limit = depth + 1) { limit; }`))
+	program := p.ParseProgram()
+	checkParserErrors(t, p)
+	fn := program.Statements[0].(*ast.ExpressionStatement).Expression.(*ast.FunctionLiteral)
+	if len(fn.Parameters) != 3 || fn.Parameters[0].Default != nil {
+		t.Fatalf("expected three parameters with the first required, got %v", fn.Parameters)
+	}
+	testLiteralExpression(t, fn.Parameters[1].Default, 512)
+	testInfixExpression(t, fn.Parameters[2].Default, "depth", "+", 1)
+	if want := "fn(str, depth = 512, limit = (depth + 1))"; !strings.HasPrefix(fn.String(), want) {
+		t.Fatalf("expected function signature %q, got %q", want, fn.String())
+	}
+}
+
+func TestInvalidFunctionParameterDefaults(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{`fn(x = 1, y) {}`, `test.monkey:1:11: SyntaxError: required parameter "y" cannot follow a parameter with a default`},
+		{`fn(x = ) {}`, `test.monkey:1:8: SyntaxError: expected a default expression for parameter "x"`},
+	} {
+		p := New(lexer.NewSource(tc.source, "test.monkey"))
+		p.ParseProgram()
+		if errors := p.Errors(); len(errors) != 1 || errors[0] != tc.want {
+			t.Errorf("parsing %q gave %v; expected %s", tc.source, errors, tc.want)
 		}
 	}
 }

@@ -1,4 +1,4 @@
-# Encode Monkey values as JSON.
+# Encode Monkey values as JSON. The optional maximum nesting depth defaults to 512.
 
 profile = {
   "name": "Hammed",
@@ -8,4 +8,4 @@ profile = {
   "metadata": null
 };
 
-print(json_encode(profile));
+print(json_encode(profile, 2));
