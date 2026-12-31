@@ -314,10 +314,10 @@ func isAbrupt(obj object.Object) bool {
 
 func evalTryStatement(stmt *ast.TryStatement, env *object.Environment) object.Object {
 	result := Eval(stmt.Body, env)
-	if failure, ok := object.AsRaisedError(result); ok && stmt.Catch != nil {
+	if error, ok := object.AsRaisedError(result); ok && stmt.Catch != nil {
 		catchEnv := env
 		if stmt.CatchName != nil {
-			catchEnv = object.NewCatchEnvironment(env, stmt.CatchName.Value, failure)
+			catchEnv = object.NewCatchEnvironment(env, stmt.CatchName.Value, error)
 		}
 		result = Eval(stmt.Catch, catchEnv)
 	}

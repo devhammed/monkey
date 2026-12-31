@@ -36,7 +36,7 @@ func NewEnclosedEnvironment(outer *Environment) *Environment {
 	}
 }
 
-// NewCatchEnvironment binds failure as an unraised error under name in a child scope.
+// NewCatchEnvironment binds error as an unraised error under name in a child scope.
 // Assignments to other names are forwarded to outer.
 func NewCatchEnvironment(outer *Environment, name string, error *Error) *Environment {
 	env := NewEnclosedEnvironment(outer)

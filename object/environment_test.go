@@ -58,10 +58,10 @@ func TestEnvironmentDelOnlyRemovesLocalBinding(t *testing.T) {
 	original := &Integer{Value: 1}
 	replacement := &Integer{Value: 2}
 	runtime.Set("Err", original)
-	failure := &Error{Diagnostic: Diagnostic{Message: "failed"}}
-	caught := NewCatchEnvironment(runtime, "Err", failure)
+	error := &Error{Diagnostic: Diagnostic{Message: "failed"}}
+	caught := NewCatchEnvironment(runtime, "Err", error)
 	value, ok := caught.Get("Err")
-	if err, isError := value.(*Error); !ok || !isError || !err.Same(failure) || !err.unraised {
+	if err, isError := value.(*Error); !ok || !isError || !err.Same(error) || !err.unraised {
 		t.Fatalf("catch binding got (%v, %t), want the unraised error", value, ok)
 	}
 
