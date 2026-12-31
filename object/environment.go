@@ -8,12 +8,12 @@ import (
 
 // Environment stores named bindings, an optional enclosing scope, and a module cache.
 type Environment struct {
-	store     map[string]Object
-	exports   map[string]bool
-	modules   map[string]Object
-	outer     *Environment
-	catchName *string
-	source    map[string]Object
+	store    map[string]Object
+	exports  map[string]bool
+	modules  map[string]Object
+	outer    *Environment
+	catching *string
+	source   map[string]Object
 }
 
 // NewEnvironment creates an empty root environment with its own module cache.
@@ -40,7 +40,7 @@ func NewEnclosedEnvironment(outer *Environment) *Environment {
 // Assignments to other names are forwarded to outer.
 func NewCatchEnvironment(outer *Environment, name string, failure *Error) *Environment {
 	env := NewEnclosedEnvironment(outer)
-	env.catchName = &name
+	env.catching = &name
 	env.store[name] = failure.Catch()
 	return env
 }
@@ -103,7 +103,7 @@ func (e *Environment) Get(name string) (Object, bool) {
 // Set stores and returns value. In a catch scope, it keeps the caught name
 // local and forwards other assignments to the enclosing scope.
 func (e *Environment) Set(name string, value Object) Object {
-	if e.catchName != nil && name != *e.catchName {
+	if e.catching != nil && name != *e.catching {
 		return e.outer.Set(name, value)
 	}
 	e.store[name] = value
