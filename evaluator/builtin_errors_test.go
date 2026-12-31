@@ -45,9 +45,9 @@ func TestCallingNonFunctionValues(t *testing.T) {
 	}
 }
 
-// TestBuiltinRuntimeFailuresAreCatchable covers failures from I/O, module loading,
+// TestBuiltinRuntimeErrorsAreCatchable covers errors from I/O, module loading,
 // JSON operations, cyclic values, invalid range steps, and callbacks.
-func TestBuiltinRuntimeFailuresAreCatchable(t *testing.T) {
+func TestBuiltinRuntimeErrorsAreCatchable(t *testing.T) {
 	missing := fmt.Sprintf("%q", filepath.Join(t.TempDir(), "missing.monkey"))
 	for _, tc := range []struct {
 		name, setup, call, message string
@@ -57,12 +57,12 @@ func TestBuiltinRuntimeFailuresAreCatchable(t *testing.T) {
 		{"file open", "", "open(" + missing + ")", "open:"},
 		{"missing module", "", "require(" + missing + ")", "require: failed to read file"},
 		{"invalid seek", "", "seek(STDIN, 0, 100)", "seek: invalid whence 100"},
-		{"host read failure", "", "read(TARGET, 1)", "read: simulated I/O failure"},
-		{"host write failure", "", `write(TARGET, "test")`, "write: simulated I/O failure"},
-		{"host seek failure", "", "seek(TARGET, 0)", "seek: simulated I/O failure"},
-		{"host close failure", "", "close(TARGET)", "close: simulated I/O failure"},
-		{"host input failure", "", "input()", "input: simulated I/O failure"},
-		{"host print failure", "", `print("test")`, "print: simulated I/O failure"},
+		{"host read error", "", "read(TARGET, 1)", "read: simulated I/O error"},
+		{"host write error", "", `write(TARGET, "test")`, "write: simulated I/O error"},
+		{"host seek error", "", "seek(TARGET, 0)", "seek: simulated I/O error"},
+		{"host close error", "", "close(TARGET)", "close: simulated I/O error"},
+		{"host input error", "", "input()", "input: simulated I/O error"},
+		{"host print error", "", `print("test")`, "print: simulated I/O error"},
 		{"bad JSON", "", `json_decode("{broken")`, "json_decode:"},
 		{"unsupported JSON value", "", `json_encode(TARGET)`, "unsupported object type RESOURCE"},
 		{"cyclic JSON", `a = [null]
@@ -70,7 +70,7 @@ func TestBuiltinRuntimeFailuresAreCatchable(t *testing.T) {
 		a[0] = h`, `json_encode(a)`, "json_encode: cyclic reference"},
 		{"cyclic print", "a = [null]\na[0] = a", `print(a)`, "print: cyclic reference"},
 		{"zero range step", "", "range(0, 10, 0)", "step must be positive"},
-		{"array callback builtin failure", "", "array_each([1], len)", "len: expected exactly"},
+		{"array callback builtin error", "", "array_each([1], len)", "len: expected exactly"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := object.NewEnvironment()
@@ -211,7 +211,7 @@ func checkCaughtBuiltinError(t *testing.T, env *object.Environment, setup, call,
 
 type failingBuiltinResource struct{}
 
-var errBuiltinTestIO = errors.New("simulated I/O failure")
+var errBuiltinTestIO = errors.New("simulated I/O error")
 
 func (failingBuiltinResource) Read([]byte) (int, error)       { return 0, errBuiltinTestIO }
 func (failingBuiltinResource) Write([]byte) (int, error)      { return 0, errBuiltinTestIO }

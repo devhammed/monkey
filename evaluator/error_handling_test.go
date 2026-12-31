@@ -10,9 +10,9 @@ import (
 	"testing"
 )
 
-// TestLocatedFailures checks the kind, message, and source location of lexical,
+// TestLocatedErrors checks the kind, message, and source location of lexical,
 // syntax, and runtime errors.
-func TestLocatedFailures(t *testing.T) {
+func TestLocatedErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, message string
 		kind                  object.ErrorKind
@@ -34,16 +34,16 @@ func TestLocatedFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := Run(tc.source, "test.monkey", "", true, object.NewEnvironment())
-			failure, ok := result.(*object.Error)
+			evalErr, ok := result.(*object.Error)
 			if !ok {
 				t.Fatalf("expected error, got %T (%v)", result, result)
 			}
 			want := token.Position{File: "test.monkey", Line: tc.line, Column: tc.col}
-			if failure.Position != want || failure.Kind != tc.kind || !strings.Contains(failure.Message, tc.message) {
-				t.Fatalf("got %s; want %s: %s: %s", failure.Inspect(), want, tc.kind, tc.message)
+			if evalErr.Position != want || evalErr.Kind != tc.kind || !strings.Contains(evalErr.Message, tc.message) {
+				t.Fatalf("got %s; want %s: %s: %s", evalErr.Inspect(), want, tc.kind, tc.message)
 			}
-			if !strings.HasPrefix(failure.Inspect(), want.String()+": ") {
-				t.Fatalf("missing location prefix: %s", failure.Inspect())
+			if !strings.HasPrefix(evalErr.Inspect(), want.String()+": ") {
+				t.Fatalf("missing location prefix: %s", evalErr.Inspect())
 			}
 		})
 	}
@@ -186,7 +186,7 @@ try {
 }
 
 // TestCatchUsesErrorAsAnOrdinaryValue checks that a caught error can be returned,
-// stored, or explicitly rethrown without propagating automatically as a failure.
+// stored, or explicitly rethrown without propagating automatically as a raised error.
 func TestCatchUsesErrorAsAnOrdinaryValue(t *testing.T) {
 	const source = `
 make_error = fn() { try { throw error("boom") } catch (err) { return err } }
@@ -210,13 +210,13 @@ values = array_map([1], fn(x) { saved })
 	}
 }
 
-// TestParseReportsIndependentFailuresWithoutExecuting checks that a syntax error
+// TestParseReportsIndependentErrorsWithoutExecuting checks that a syntax error
 // and a separate lexical error are both reported without running the program.
-func TestParseReportsIndependentFailuresWithoutExecuting(t *testing.T) {
+func TestParseReportsIndependentErrorsWithoutExecuting(t *testing.T) {
 	env := object.NewEnvironment()
 	result := Run("x = 1\nfn(42) {}\n@", "test.monkey", "", true, env)
-	failure, ok := result.(*object.Error)
-	if !ok || failure.Kind != object.SyntaxError || len(failure.Additional) != 1 || failure.Additional[0].Kind != object.LexicalError {
+	evalErr, ok := result.(*object.Error)
+	if !ok || evalErr.Kind != object.SyntaxError || len(evalErr.Additional) != 1 || evalErr.Additional[0].Kind != object.LexicalError {
 		t.Fatalf("expected one syntax and one lexical diagnostic, got %v", result)
 	}
 	if _, ok := env.Get("x"); ok {
@@ -229,8 +229,8 @@ func TestParseReportsIndependentFailuresWithoutExecuting(t *testing.T) {
 func TestFinallyRunsBeforeUncaughtError(t *testing.T) {
 	env := object.NewEnvironment()
 	result := Run(`try { throw error("boom") } finally { cleaned = true }`, "test.monkey", "", true, env)
-	failure, ok := result.(*object.Error)
-	if !ok || failure.Message != "boom" {
+	evalErr, ok := result.(*object.Error)
+	if !ok || evalErr.Message != "boom" {
 		t.Fatalf("expected original error, got %v", result)
 	}
 	if value, ok := env.Get("cleaned"); !ok || value.Inspect() != "true" {
@@ -254,8 +254,8 @@ func TestCallFrameNames(t *testing.T) {
 		{`fn() { throw error("boom") }()`, "(anonymous)"},
 	} {
 		result := Run(tc.source, "test.monkey", "", true, object.NewEnvironment())
-		failure, ok := object.AsRaisedError(result)
-		if !ok || !strings.Contains(failure.Inspect(), tc.want) {
+		evalErr, ok := object.AsRaisedError(result)
+		if !ok || !strings.Contains(evalErr.Inspect(), tc.want) {
 			t.Errorf("expected trace containing %q, got %v", tc.want, result)
 		}
 	}
@@ -266,13 +266,13 @@ func TestCallFrameNames(t *testing.T) {
 func TestRethrowKeepsPositionAndCallers(t *testing.T) {
 	const source = "f = fn() {\n  throw error(\"boom\")\n}\ntry { f() } catch (e) { throw e } finally {}"
 	result := Run(source, "test.monkey", "", true, object.NewEnvironment())
-	failure, ok := result.(*object.Error)
+	evalErr, ok := result.(*object.Error)
 	if !ok {
 		t.Fatalf("expected uncaught error, got %T", result)
 	}
 	want := "test.monkey:2:3: RuntimeError: boom\n  called from test.monkey:4:8 (f)"
-	if failure.Inspect() != want {
-		t.Fatalf("got %q; want %q", failure.Inspect(), want)
+	if evalErr.Inspect() != want {
+		t.Fatalf("got %q; want %q", evalErr.Inspect(), want)
 	}
 }
 
@@ -321,12 +321,12 @@ func TestRequirePreservesModuleDiagnostics(t *testing.T) {
 			t.Fatal(err)
 		}
 		result := Run(fmt.Sprintf("require(%q)", file), "main.monkey", dir, true, object.NewEnvironment())
-		failure, ok := result.(*object.Error)
-		if !ok || failure.Kind != tc.kind || failure.Position.File != file || failure.Position.Line != 2 {
+		evalErr, ok := result.(*object.Error)
+		if !ok || evalErr.Kind != tc.kind || evalErr.Position.File != file || evalErr.Position.Line != 2 {
 			t.Fatalf("expected located %s from required file, got %v", tc.kind, result)
 		}
-		if !strings.Contains(failure.Inspect(), "called from main.monkey:1:8 (require)") {
-			t.Fatalf("missing require call site: %s", failure.Inspect())
+		if !strings.Contains(evalErr.Inspect(), "called from main.monkey:1:8 (require)") {
+			t.Fatalf("missing require call site: %s", evalErr.Inspect())
 		}
 		caught := Run(fmt.Sprintf("try { require(%q) } catch (e) { e.file }", file), "main.monkey", dir, true, object.NewEnvironment())
 		if caught == nil || caught.Inspect() != file {

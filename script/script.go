@@ -29,8 +29,8 @@ func Start() {
 	env := object.NewEnvironment()
 	evaluated := evaluator.Run(string(data), abs, filepath.Dir(abs), true, env)
 
-	if failure, ok := object.AsRaisedError(evaluated); ok {
-		fmt.Fprintln(os.Stderr, failure.Inspect())
+	if evalErr, ok := object.AsRaisedError(evaluated); ok {
+		fmt.Fprintln(os.Stderr, evalErr.Inspect())
 		os.Exit(1)
 	}
 }

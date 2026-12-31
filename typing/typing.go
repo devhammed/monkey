@@ -6,7 +6,7 @@ import (
 	"monkey/object"
 )
 
-// CheckFunc validates the arguments to the named callable and returns an error on failure.
+// CheckFunc validates the arguments to the named callable and returns an error if they are invalid.
 type CheckFunc func(name string, args []object.Object) error
 
 // Check runs checks in order, returning the first error or nil if all checks pass.

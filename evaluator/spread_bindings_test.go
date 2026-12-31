@@ -32,7 +32,7 @@ h = {"x": next(), ...{"y": next()}, "z": next()}
 	}
 }
 
-// TestInvalidSpreadOperands verifies that spread failures are catchable and located at the ellipsis.
+// TestInvalidSpreadOperands verifies that spread errors are catchable and located at the ellipsis.
 func TestInvalidSpreadOperands(t *testing.T) {
 	for _, tc := range []struct {
 		source, message string
@@ -134,8 +134,8 @@ remove()
 	}
 }
 
-// TestDeleteFailures checks that invalid syntax is rejected and invalid indices are catchable.
-func TestDeleteFailures(t *testing.T) {
+// TestDeleteErrors checks that invalid syntax is rejected and invalid indices are catchable.
+func TestDeleteErrors(t *testing.T) {
 	for _, source := range []string{`del "x"`, `del x, 42`, `del x = 1`, `del x,`, `del`} {
 		result := Run(source, "delete.monkey", "", true, object.NewEnvironment())
 		if err, ok := object.AsRaisedError(result); !ok || err.Kind != object.SyntaxError {

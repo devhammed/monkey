@@ -14,7 +14,7 @@ import (
 // builtins is the registry of built-in functions and initial values.
 var builtins = map[string]object.Object{}
 
-// Run parses and evaluates Monkey source in env, returning a raised error on failure.
+// Run parses and evaluates Monkey source in env, returning a raised error if parsing or evaluation reports one.
 func Run(
 	code string,
 	file string,
@@ -48,8 +48,8 @@ func Run(
 // Eval evaluates a Monkey AST node in env and adds a source position to raised errors.
 func Eval(node ast.Node, env *object.Environment) object.Object {
 	result := evalNode(node, env)
-	if failure, ok := object.AsRaisedError(result); ok && node != nil {
-		return failure.At(node.Position())
+	if evalErr, ok := object.AsRaisedError(result); ok && node != nil {
+		return evalErr.At(node.Position())
 	}
 	return result
 }
@@ -79,8 +79,8 @@ func evalNode(node ast.Node, env *object.Environment) object.Object {
 		if isAbrupt(value) {
 			return value
 		}
-		if failure, ok := value.(*object.Error); ok {
-			return failure.Raise()
+		if evalErr, ok := value.(*object.Error); ok {
+			return evalErr.Raise()
 		}
 		return newError("throw: expected an ERROR, got %s; use error(message, [kind]) to create one", value.Type())
 
@@ -361,11 +361,11 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 		frame.Name = "anonymous"
 	}
 	defer func() {
-		if failure, ok := object.AsRaisedError(result); ok {
-			if failure.Position.Line == 0 {
-				result = failure.At(frame.Position)
+		if evalErr, ok := object.AsRaisedError(result); ok {
+			if evalErr.Position.Line == 0 {
+				result = evalErr.At(frame.Position)
 			} else {
-				result = failure.CalledFrom(frame)
+				result = evalErr.CalledFrom(frame)
 			}
 		}
 	}()

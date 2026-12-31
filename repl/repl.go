@@ -62,15 +62,15 @@ func run(in io.Reader, out, errOut io.Writer, cwd string) {
 		}
 		source.WriteString(scanner.Text())
 		result := evaluator.Run(source.String(), "__REPL__", cwd, true, env)
-		failure, failed := object.AsRaisedError(result)
-		if failed && failure.NeedsMoreInput() {
-			pending = failure
+		evalErr, raised := object.AsRaisedError(result)
+		if raised && evalErr.NeedsMoreInput() {
+			pending = evalErr
 			continue
 		}
 		pending = nil
 		source.Reset()
-		if failed {
-			fmt.Fprintln(errOut, failure.Inspect())
+		if raised {
+			fmt.Fprintln(errOut, evalErr.Inspect())
 		} else if result != nil {
 			fmt.Fprintln(out, result.Inspect())
 		}

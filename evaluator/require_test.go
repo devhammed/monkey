@@ -58,9 +58,9 @@ func TestRequireResolvesSymlinkAliases(t *testing.T) {
 	assertModuleExecutions(t, dir, 1)
 }
 
-// TestRequireCachesModuleFailuresWithoutCachingCallerTrace checks that a failing
-// module runs once but each load reports its own call site.
-func TestRequireCachesModuleFailuresWithoutCachingCallerTrace(t *testing.T) {
+// TestRequireCachesModuleErrorsWithoutCachingCallerTrace checks that a module
+// that raises an error runs once but each load reports its own call site.
+func TestRequireCachesModuleErrorsWithoutCachingCallerTrace(t *testing.T) {
 	dir := t.TempDir()
 	file := writeModule(t, dir, "broken.monkey", moduleExecutionMarker(dir)+`throw error("broken")`)
 	env := object.NewEnvironment()
@@ -68,8 +68,8 @@ func TestRequireCachesModuleFailuresWithoutCachingCallerTrace(t *testing.T) {
 	assertModuleResult(t, Run(source, "main.monkey", dir, true, env), "true")
 	assertModuleExecutions(t, dir, 1)
 	binding, ok := env.Get("second")
-	failure, isError := binding.(*object.Error)
-	if !ok || !isError || failure.Position.File != file || len(failure.Trace) != 1 || failure.Trace[0].Position.Line != 2 {
+	evalErr, isError := binding.(*object.Error)
+	if !ok || !isError || evalErr.Position.File != file || len(evalErr.Trace) != 1 || evalErr.Trace[0].Position.Line != 2 {
 		t.Fatalf("expected module origin and only the second call site, got %v", binding)
 	}
 }
@@ -81,8 +81,8 @@ func TestRequireRejectsCircularLoads(t *testing.T) {
 	first := writeModule(t, dir, "first.monkey", `require(DIR + "/second.monkey")`)
 	writeModule(t, dir, "second.monkey", `require(DIR + "/first.monkey")`)
 	result := Run(fmt.Sprintf(`require(%q)`, first), "main.monkey", dir, true, object.NewEnvironment())
-	failure, ok := object.AsRaisedError(result)
-	if !ok || !strings.Contains(failure.Message, "require: circular load") || !strings.Contains(failure.Message, "first.monkey") {
+	evalErr, ok := object.AsRaisedError(result)
+	if !ok || !strings.Contains(evalErr.Message, "require: circular load") || !strings.Contains(evalErr.Message, "first.monkey") {
 		t.Fatalf("expected circular load error, got %v", result)
 	}
 }

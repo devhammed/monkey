@@ -10,7 +10,7 @@ try {
 try {
     require(DIR + "/failing.monkey")
 } catch (err) {
-    print("Module failed during evaluation: ", err)
+    print("Module evaluation error: ", err)
 }
 
 print("Both errors were handled.")

@@ -517,23 +517,23 @@ func decodeJSON(source string, maxDepth int64) object.Object {
 			var raw json.RawMessage
 			if syntax, ok := json.Unmarshal([]byte(source), &raw).(*json.SyntaxError); ok {
 				if syntax.Error() == "unexpected end of JSON input" {
-					return reader.failure(int64(len(source)), syntax.Error())
+					return reader.errorAt(int64(len(source)), syntax.Error())
 				}
-				return reader.failure(syntax.Offset-1, syntax.Error())
+				return reader.errorAt(syntax.Offset-1, syntax.Error())
 			}
-			return reader.failure(decoder.InputOffset(), err.Error())
+			return reader.errorAt(decoder.InputOffset(), err.Error())
 		default:
 			if err == io.EOF || err == io.ErrUnexpectedEOF {
-				return reader.failure(int64(len(source)), "unexpected end of JSON input")
+				return reader.errorAt(int64(len(source)), "unexpected end of JSON input")
 			}
-			return reader.failure(decoder.InputOffset(), err.Error())
+			return reader.errorAt(decoder.InputOffset(), err.Error())
 		}
 	}
 
 	// Only whitespace may follow the first JSON value.
 	rest := strings.TrimLeft(source[decoder.InputOffset():], " \t\r\n")
 	if rest != "" {
-		return reader.failure(int64(len(source)-len(rest)), "invalid trailing data")
+		return reader.errorAt(int64(len(source)-len(rest)), "invalid trailing data")
 	}
 	return value
 }
@@ -559,10 +559,10 @@ func (r jsonReader) readValue(depth int64) (object.Object, error) {
 		if number, err := value.Float64(); err == nil {
 			return &object.Float{Value: number}, nil
 		}
-		return nil, r.failure(r.decoder.InputOffset()-int64(len(value)), fmt.Sprintf("JSON number %q is out of range", value))
+		return nil, r.errorAt(r.decoder.InputOffset()-int64(len(value)), fmt.Sprintf("JSON number %q is out of range", value))
 	case json.Delim:
 		if depth >= r.maxDepth {
-			return nil, r.failure(r.decoder.InputOffset()-1, fmt.Sprintf("exceeded maximum JSON nesting depth of %d", r.maxDepth))
+			return nil, r.errorAt(r.decoder.InputOffset()-1, fmt.Sprintf("exceeded maximum JSON nesting depth of %d", r.maxDepth))
 		}
 		switch value {
 		case '[':
@@ -588,7 +588,7 @@ func (r jsonReader) readValue(depth int64) (object.Object, error) {
 				keyOffset := r.decoder.InputOffset()
 				keyHash, err := stringKey.HashKey()
 				if err != nil {
-					return nil, r.failure(keyOffset, err.Error())
+					return nil, r.errorAt(keyOffset, err.Error())
 				}
 				item, err := r.readValue(depth + 1)
 				if err != nil {
@@ -600,10 +600,10 @@ func (r jsonReader) readValue(depth int64) (object.Object, error) {
 			return hash, err
 		}
 	}
-	return nil, r.failure(r.decoder.InputOffset(), fmt.Sprintf("unexpected JSON token %v", tok))
+	return nil, r.errorAt(r.decoder.InputOffset(), fmt.Sprintf("unexpected JSON token %v", tok))
 }
 
-func (r jsonReader) failure(offset int64, message string) *object.Error {
+func (r jsonReader) errorAt(offset int64, message string) *object.Error {
 	line, column := 1, 1
 	for i, ch := range r.source[:min(max(offset, 0), int64(len(r.source)))] {
 		switch ch {

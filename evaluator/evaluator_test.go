@@ -273,15 +273,15 @@ func TestFunctionParameterDefaults(t *testing.T) {
 func TestFunctionDefaultErrorPreservesLocation(t *testing.T) {
 	const source = "f = fn(str,\n  depth = missing,\n) { depth }\ntry { f(\"input\") } catch (err) { err }"
 	result := Run(source, "test.monkey", "", true, object.NewEnvironment())
-	failure, ok := result.(*object.Error)
+	evalErr, ok := result.(*object.Error)
 	if !ok {
 		t.Fatalf("expected a caught error, got %v", result)
 	}
-	if _, raised := object.AsRaisedError(failure); raised {
+	if _, raised := object.AsRaisedError(evalErr); raised {
 		t.Fatal("default expression error escaped catch")
 	}
 	want := "test.monkey:2:11: RuntimeError: identifier not found: missing\n  called from test.monkey:4:8 (f)"
-	if got := failure.Inspect(); got != want {
+	if got := evalErr.Inspect(); got != want {
 		t.Fatalf("expected %q, got %q", want, got)
 	}
 }
