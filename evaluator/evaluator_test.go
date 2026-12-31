@@ -1,9 +1,15 @@
 package evaluator
 
 import (
+	"errors"
+	"fmt"
 	"monkey/lexer"
 	"monkey/object"
 	"monkey/parser"
+	"monkey/token"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -653,4 +659,820 @@ func testHashKey(t *testing.T, obj object.Hashable) object.HashKey {
 	}
 
 	return key
+}
+
+// TestEveryBuiltinRaisesCatchableArgumentErrors checks that an invalid call to
+// each builtin function raises a catchable error naming the builtin.
+func TestEveryBuiltinRaisesCatchableArgumentErrors(t *testing.T) {
+	for name, value := range builtins {
+		if !isCallable(value) {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			call := name + "()"
+			if name == "input" { // input() is valid and would block on stdin.
+				call = "input(42)"
+			}
+			caught := checkCaughtBuiltinError(t, object.NewEnvironment(), "", call, name+": ")
+			if !strings.HasPrefix(caught.Message, name+": ") {
+				t.Fatalf("expected a function-prefixed error, got %q", caught.Message)
+			}
+		})
+	}
+}
+
+// TestCallingNonFunctionValues verifies that values resolve normally but cannot be called.
+func TestCallingNonFunctionValues(t *testing.T) {
+	for _, tc := range []struct {
+		name, setup, call, message string
+	}{
+		{"version", "", "VERSION()", "VERSION: not callable (got STRING)"},
+		{"stream", "", "STDOUT()", "STDOUT: not callable (got RESOURCE)"},
+		{"shadowed function", "len = 42", "len()", "len: not callable (got INTEGER)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkCaughtBuiltinError(t, object.NewEnvironment(), tc.setup, tc.call, tc.message)
+		})
+	}
+}
+
+// TestBuiltinRuntimeErrorsAreCatchable covers errors from I/O, module loading,
+// JSON operations, cyclic values, invalid range steps, and callbacks.
+func TestBuiltinRuntimeErrorsAreCatchable(t *testing.T) {
+	missing := fmt.Sprintf("%q", filepath.Join(t.TempDir(), "missing.monkey"))
+	for _, tc := range []struct {
+		name, setup, call, message string
+	}{
+		{"negative read", "", "read(STDIN, -1)", "read: length must not be negative"},
+		{"negative write", "", `write(TARGET, "test", -1)`, "write: length must not be negative"},
+		{"file open", "", "open(" + missing + ")", "open:"},
+		{"missing module", "", "require(" + missing + ")", "require: failed to read file"},
+		{"invalid seek", "", "seek(STDIN, 0, 100)", "seek: invalid whence 100"},
+		{"host read error", "", "read(TARGET, 1)", "read: simulated I/O error"},
+		{"host write error", "", `write(TARGET, "test")`, "write: simulated I/O error"},
+		{"host seek error", "", "seek(TARGET, 0)", "seek: simulated I/O error"},
+		{"host close error", "", "close(TARGET)", "close: simulated I/O error"},
+		{"host input error", "", "input()", "input: simulated I/O error"},
+		{"host print error", "", `print("test")`, "print: simulated I/O error"},
+		{"bad JSON", "", `json_decode("{broken")`, "json_decode:"},
+		{"unsupported JSON value", "", `json_encode(TARGET)`, "unsupported object type RESOURCE"},
+		{"cyclic JSON", `a = [null]
+		h = {"items": a}
+		a[0] = h`, `json_encode(a)`, "json_encode: cyclic reference"},
+		{"cyclic print", "a = [null]\na[0] = a", `print(a)`, "print: cyclic reference"},
+		{"zero range step", "", "range(0, 10, 0)", "step must be positive"},
+		{"array callback builtin error", "", "array_each([1], len)", "len: expected exactly"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := object.NewEnvironment()
+			resource := &object.Resource{Kind: "TEST", Handle: failingBuiltinResource{}}
+			for _, name := range []string{"STDIN", "STDOUT", "TARGET"} {
+				env.Set(name, resource)
+			}
+			checkCaughtBuiltinError(t, env, tc.setup, tc.call, tc.message)
+		})
+	}
+}
+
+// TestJSONDecodeReportsPayloadAndCallSiteLocations checks that decoding errors
+// identify both the position in the JSON payload and the Monkey call site.
+func TestJSONDecodeReportsPayloadAndCallSiteLocations(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload, message string
+	}{
+		{"syntax", "{\n  \"port\": }\n}", "JSON line 2, column 11: invalid character"},
+		{"bad scalar after other values", "{\n  \"port\": 8080,\n  \"enabled\": truX\n}", "JSON line 3, column 17: invalid character"},
+		{"missing comma", "[1\n  2]", "JSON line 2, column 3: invalid character"},
+		{"unicode and CRLF", "{\r\n  \"café😊\": @\r\n}", "JSON line 2, column 12: invalid character"},
+		{"truncated", "[\n  1,", "JSON line 2, column 5: unexpected end of JSON input"},
+		{"blank", " \n", "JSON line 2, column 1: unexpected end of JSON input"},
+		{"trailing value", "true\n  [1]", "JSON line 2, column 3: invalid trailing data"},
+		{"trailing junk", "{}\r\n \\", "JSON line 2, column 2: invalid trailing data"},
+		{"out-of-range number", "[\n  \"1e5000\",\n  1e5000\n]", `JSON line 3, column 3: JSON number "1e5000" is out of range`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := object.NewEnvironment()
+			env.Set("payload", &object.String{Value: tc.payload})
+			checkCaughtBuiltinError(t, env, "", "json_decode(payload)", tc.message)
+		})
+	}
+}
+
+// TestJSONDecodeDepth checks the default and explicit JSON nesting limits and
+// rejects invalid depth arguments.
+func TestJSONDecodeDepth(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload, args, message string
+	}{
+		{"default allows 512 containers", strings.Repeat("[", 512) + "null" + strings.Repeat("]", 512), "", ""},
+		{"default rejects deeper input", strings.Repeat("[", 513) + "null" + strings.Repeat("]", 513), "", "JSON line 1, column 513: exceeded maximum JSON nesting depth of 512"},
+		{"explicit depth above default", strings.Repeat("[", 513) + "null" + strings.Repeat("]", 513), ", 513", ""},
+		{"explicit depth allows one container", "[0]", ", 1", ""},
+		{"explicit depth counts nested objects", "[\n  {}\n]", ", 1", "JSON line 2, column 3: exceeded maximum JSON nesting depth of 1"},
+		{"zero depth", "[]", ", 0", "depth must be positive, got 0"},
+		{"negative depth", "[]", ", -1", "depth must be positive, got -1"},
+		{"wrong depth type", "[]", ", 1.5", "expected argument #2 to be `INTEGER`"},
+		{"too many arguments", "[]", ", 1, 2", "expected between 1 and 2 arguments"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := object.NewEnvironment()
+			env.Set("payload", &object.String{Value: tc.payload})
+			call := "json_decode(payload" + tc.args + ")"
+			if tc.message != "" {
+				checkCaughtBuiltinError(t, env, "", call, tc.message)
+				return
+			}
+			if result := Run(call, "test.monkey", "", true, env); result == nil || result.Type() != object.ARRAY_OBJ {
+				t.Fatalf("expected the decoded array, got %v", result)
+			}
+		})
+	}
+}
+
+// TestJSONDecodePreservesNestedValuesAndIntegerPrecision round-trips nested JSON
+// containing the largest signed 64-bit integer.
+func TestJSONDecodePreservesNestedValuesAndIntegerPrecision(t *testing.T) {
+	const source = `json_encode(json_decode('{"items":[null,true,"hello",9223372036854775807,1.25],"empty":{}}'))`
+	const expected = `{"empty":{},"items":[null,true,"hello",9223372036854775807,1.25]}`
+	result := Run(source, "test.monkey", "", true, object.NewEnvironment())
+	if result == nil || result.Inspect() != expected {
+		t.Fatalf("expected %s, got %v", expected, result)
+	}
+}
+
+// TestJSONEncodeDepth checks that the encoder enforces container nesting limits
+// and rejects invalid depth arguments.
+func TestJSONEncodeDepth(t *testing.T) {
+	for _, tc := range []struct {
+		name, call, want, message string
+	}{
+		{"scalar at depth one", `json_encode("hello", 1)`, `"hello"`, ""},
+		{"nested array and hash at limit", `json_encode([{"a": 1}], 2)`, `[{"a":1}]`, ""},
+		{"nested array and hash beyond limit", `json_encode([{"a": 1}], 1)`, "", "json_encode: exceeded maximum JSON nesting depth of 1"},
+		{"default allows 512 containers", `json_encode(json_decode(payload512, 512))`, strings.Repeat("[", 512) + "null" + strings.Repeat("]", 512), ""},
+		{"default rejects deeper input", `json_encode(json_decode(payload513, 513))`, "", "json_encode: exceeded maximum JSON nesting depth of 512"},
+		{"explicit depth above default", `json_encode(json_decode(payload513, 513), 513)`, strings.Repeat("[", 513) + "null" + strings.Repeat("]", 513), ""},
+		{"zero depth", `json_encode([], 0)`, "", "json_encode: depth must be positive, got 0"},
+		{"negative depth", `json_encode([], -1)`, "", "json_encode: depth must be positive, got -1"},
+		{"wrong depth type", `json_encode([], 1.5)`, "", "json_encode: expected argument #2 to be `INTEGER`, got `FLOAT`"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := object.NewEnvironment()
+			for _, depth := range []int{512, 513} {
+				payload := strings.Repeat("[", depth) + "null" + strings.Repeat("]", depth)
+				env.Set(fmt.Sprintf("payload%d", depth), &object.String{Value: payload})
+			}
+			if tc.message != "" {
+				checkCaughtBuiltinError(t, env, "", tc.call, tc.message)
+				return
+			}
+			if result := Run(tc.call, "test.monkey", "", true, env); result == nil || result.Inspect() != tc.want {
+				t.Fatalf("expected %q, got %v", tc.want, result)
+			}
+		})
+	}
+}
+
+// TestJSONAcceptsSharedNoncyclicValues checks that encoding the same array twice
+// in one value does not trigger cycle detection.
+func TestJSONAcceptsSharedNoncyclicValues(t *testing.T) {
+	result := Run("a = [1]\njson_encode([a, a])", "test.monkey", "", true, object.NewEnvironment())
+	if result == nil || result.Inspect() != "[[1],[1]]" {
+		t.Fatalf("expected shared noncyclic values to encode normally, got %v", result)
+	}
+}
+
+func checkCaughtBuiltinError(t *testing.T, env *object.Environment, setup, call, message string) *object.Error {
+	t.Helper()
+	source := setup + "\ntry {\n  " + call + "\n} catch (err) { err }"
+	result := Run(source, "builtins.monkey", "", true, env)
+	caught, ok := result.(*object.Error)
+	if !ok {
+		t.Fatalf("expected caught ERROR from %s, got %T (%v)", call, result, result)
+	}
+	if _, raised := object.AsRaisedError(result); raised {
+		t.Fatalf("error escaped catch: %s", caught.Inspect())
+	}
+	want := token.Position{File: "builtins.monkey", Line: strings.Count(setup, "\n") + 3, Column: strings.IndexByte(call, '(') + 3}
+	if caught.Kind != object.RuntimeError || caught.Position != want || !strings.Contains(caught.Message, message) {
+		t.Fatalf("got %s; want %s: runtime error containing %q", caught.Inspect(), want, message)
+	}
+	return caught
+}
+
+type failingBuiltinResource struct{}
+
+var errBuiltinTestIO = errors.New("simulated I/O error")
+
+func (failingBuiltinResource) Read([]byte) (int, error)       { return 0, errBuiltinTestIO }
+func (failingBuiltinResource) Write([]byte) (int, error)      { return 0, errBuiltinTestIO }
+func (failingBuiltinResource) Seek(int64, int) (int64, error) { return 0, errBuiltinTestIO }
+func (failingBuiltinResource) Close() error                   { return errBuiltinTestIO }
+
+// TestLocatedErrors checks the kind, message, and source location of lexical,
+// syntax, and runtime errors.
+func TestLocatedErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, message string
+		kind                  object.ErrorKind
+		line, col             int
+	}{
+		{"illegal character", "# comment\r\n  @", `unexpected character "@"`, object.LexicalError, 2, 3},
+		{"unterminated string", "x = \"broken\\", "unterminated string literal", object.LexicalError, 1, 5},
+		{"unknown escape", `x = "\q"`, `unsupported escape sequence \q`, object.LexicalError, 1, 5},
+		{"syntax", "fn(42) {}", "expected an identifier", object.SyntaxError, 1, 4},
+		{"incomplete block", "try {\n  1", "expected '}'", object.SyntaxError, 2, 4},
+		{"missing handler", "try {}", "expected 'catch' or 'finally'", object.SyntaxError, 1, 7},
+		{"malformed exponent", "1e+", "invalid or out-of-range floating-point literal", object.SyntaxError, 1, 1},
+		{"identifier", "x = 1\n  missing", "identifier not found: missing", object.RuntimeError, 2, 3},
+		{"arithmetic", "1 / 0.0", "division by zero", object.RuntimeError, 1, 3},
+		{"builtin", "len()", "len: expected exactly", object.RuntimeError, 1, 4},
+		{"selector", `1.bad`, "index operator not supported", object.RuntimeError, 1, 2},
+		{"unicode column", `"é😀" + false`, "type mismatch", object.RuntimeError, 1, 6},
+		{"nested origin", "len([1, missing])", "identifier not found: missing", object.RuntimeError, 1, 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := Run(tc.source, "test.monkey", "", true, object.NewEnvironment())
+			evalErr, ok := result.(*object.Error)
+			if !ok {
+				t.Fatalf("expected error, got %T (%v)", result, result)
+			}
+			want := token.Position{File: "test.monkey", Line: tc.line, Column: tc.col}
+			if evalErr.Position != want || evalErr.Kind != tc.kind || !strings.Contains(evalErr.Message, tc.message) {
+				t.Fatalf("got %s; want %s: %s: %s", evalErr.Inspect(), want, tc.kind, tc.message)
+			}
+			if !strings.HasPrefix(evalErr.Inspect(), want.String()+": ") {
+				t.Fatalf("missing location prefix: %s", evalErr.Inspect())
+			}
+		})
+	}
+}
+
+// TestTryCatchFinally covers catch binding scope and error propagation, and
+// checks how finally interacts with normal results, returns, and raised errors.
+func TestTryCatchFinally(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		want         string
+	}{
+		{"success skips catch", `a = [0]
+		try { a[0] = 1 } catch { a[0] = 99 } finally { a[0] = a[0] + 2 }
+		a[0]`, "3"},
+		{"return runs finally", `a = [0]
+		f = fn() { try { return 5 } finally { a[0] = 7 } }
+		[f(), a[0]]`, "[5, 7]"},
+		{"catch return runs finally", `a = [0]
+		f = fn() { try { throw error("boom") } catch { return 5 } finally { a[0] = 7 } }
+		[f(), a[0]]`, "[5, 7]"},
+		{"nested function can return from finally", `a = [0]
+		f = fn() {
+		    try { return 5 } finally {
+		        cleanup = fn() { return 7 }
+		        a[0] = cleanup()
+		    }
+		}
+		[f(), a[0]]`, "[5, 7]"},
+		{"return inside expression", `f = fn() { try { x = if (true) { return 5 } } finally {} }
+		f()`, "5"},
+		{"finally throws", `try { try { throw error("old") } finally { throw error("new") } } catch (e) { e.message }`, "new"},
+		{"finally runs after catch error", `a = [0]
+		try {
+		    try { throw error("old") } catch { throw error("new") } finally { a[0] = 7 }
+		} catch (e) { [e.message, a[0]] }`, "[new, 7]"},
+		{"catch scopes only binding", `e = "outer"
+		try { throw error("inner") } catch (e) {
+		    saved = e
+		    e = "changed"
+		}
+		[saved.message, e]`, "[inner, outer]"},
+		{"binding shadows builtins", `try { throw error("boom") } catch (len) { len.message }`, "boom"},
+		{"error metadata", "try {\n  throw error(\"boom\")\n} catch (e) { [e.kind, e.message, e.file, e.line, e.column] }", "[RuntimeError, boom, test.monkey, 2, 3]"},
+		{"map callback propagation", `try { array_map([1], fn(x) { throw error("map") }) } catch (e) { e.message }`, "map"},
+		{"each callback propagation", `try { array_each([1], fn(x) { throw error("each") }) } catch (e) { e.message }`, "each"},
+		{"reduce callback propagation", `try { array_reduce([1], fn(acc, x) { throw error("reduce") }, 0) } catch (e) { e.message }`, "reduce"},
+		{"empty function is null", `type(fn() {}())`, "NULL"},
+		{"finally keeps normal result", `try { 42 } finally { 99 }`, "42"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := Run(tc.source, "test.monkey", "", true, object.NewEnvironment())
+			if result == nil || result.Inspect() != tc.want {
+				t.Fatalf("got %v; want %q", result, tc.want)
+			}
+		})
+	}
+}
+
+// TestErrorConstructorReturnsAnOrdinaryValue checks that error creates data
+// with an inspectable kind and message without triggering catch.
+func TestErrorConstructorReturnsAnOrdinaryValue(t *testing.T) {
+	const source = `
+pending = null
+try {
+    pending = error("invalid port", "ValidationError")
+} catch { throw error("constructor raised an error") }
+[type(pending), pending.kind, pending.message, error("default").kind]`
+	result := Run(source, "test.monkey", "", true, object.NewEnvironment())
+	if result == nil || result.Inspect() != "[ERROR, ValidationError, invalid port, RuntimeError]" {
+		t.Fatalf("expected ordinary ERROR data, got %v", result)
+	}
+}
+
+// TestThrowSetsLocationForCustomError checks that a caught custom error records
+// the throw site without changing the original error value.
+func TestThrowSetsLocationForCustomError(t *testing.T) {
+	const source = "saved = error(\"invalid port\", \"ValidationError\")\ntry {\n  throw saved\n} catch (err) { err }"
+	env := object.NewEnvironment()
+	result := Run(source, "test.monkey", "", true, env)
+	caught, ok := result.(*object.Error)
+	if want := "test.monkey:3:3: ValidationError: invalid port"; !ok || caught.Inspect() != want {
+		t.Fatalf("expected %q, got %v", want, result)
+	}
+	if _, raised := object.AsRaisedError(caught); raised {
+		t.Fatal("caught error is still raised")
+	}
+	if saved, ok := env.Get("saved"); !ok || saved.(*object.Error).Position.Line != 0 {
+		t.Fatal("throw modified the original unraised value")
+	}
+}
+
+// TestThrowRejectsNonErrors checks that throwing non-error values raises a
+// runtime error identifying the operand type and throw site.
+func TestThrowRejectsNonErrors(t *testing.T) {
+	for _, tc := range []struct{ value, kind string }{
+		{`"boom"`, "STRING"}, {`42`, "INTEGER"}, {`null`, "NULL"}, {`{}`, "HASH"},
+	} {
+		source := "try {\n  throw " + tc.value + "\n} catch (err) { err }"
+		result := Run(source, "test.monkey", "", true, object.NewEnvironment())
+		err, ok := result.(*object.Error)
+		want := "test.monkey:2:3: RuntimeError: throw: expected an ERROR, got " + tc.kind
+		if !ok || !strings.HasPrefix(err.Inspect(), want) {
+			t.Errorf("expected %q for %s, got %v", want, tc.value, result)
+		}
+	}
+}
+
+// TestErrorConstructorValidatesArguments checks that error rejects non-string
+// arguments and a blank kind.
+func TestErrorConstructorValidatesArguments(t *testing.T) {
+	for _, tc := range []struct{ call, want string }{
+		{`error(1)`, "error: expected argument #1 to be `STRING`"},
+		{`error("message", 2)`, "error: expected argument #2 to be `STRING`"},
+		{`error("message", " ")`, "error: kind must not be empty"},
+	} {
+		checkCaughtBuiltinError(t, object.NewEnvironment(), "", tc.call, tc.want)
+	}
+}
+
+// TestSavedErrorEqualitySurvivesThrowAndCatch checks that rethrowing and catching
+// an error preserves its identity and keeps it distinct from an equal-message error.
+func TestSavedErrorEqualitySurvivesThrowAndCatch(t *testing.T) {
+	const source = `
+saved = error("not found")
+other = error("not found")
+fail = fn() { throw saved }
+try {
+    try { fail() } catch (err) {
+        if (err != saved) { throw error("error identity changed") }
+        throw err
+    }
+} catch (err) {
+    [err == saved, err != saved, err == other, err != other, saved == saved, err == null]
+}`
+	result := Run(source, "test.monkey", "", true, object.NewEnvironment())
+	if result == nil || result.Inspect() != "[true, false, false, true, true, false]" {
+		t.Fatalf("expected stable error identity, got %v", result)
+	}
+}
+
+// TestCatchUsesErrorAsAnOrdinaryValue checks that a caught error can be returned,
+// stored, or explicitly rethrown without propagating automatically as a raised error.
+func TestCatchUsesErrorAsAnOrdinaryValue(t *testing.T) {
+	const source = `
+make_error = fn() { try { throw error("boom") } catch (err) { return err } }
+saved = make_error()
+try { throw saved } catch (err) { reraised = err.message }
+try { saved } catch { throw error("caught value propagated") }
+values = array_map([1], fn(x) { saved })
+[type(saved), values[0].message, reraised, saved.message]`
+	result := Run(source, "test.monkey", "", true, object.NewEnvironment())
+	if result == nil || result.Inspect() != "[ERROR, boom, boom, boom]" {
+		t.Fatalf("expected an ordinary ERROR value, got %v", result)
+	}
+
+	result = Run(`try { throw error("boom") } catch (err) { err }`, "test.monkey", "", true, object.NewEnvironment())
+	caught, ok := result.(*object.Error)
+	if !ok || caught.Message != "boom" {
+		t.Fatalf("expected the caught Error object, got %v", result)
+	}
+	if _, raised := object.AsRaisedError(result); raised {
+		t.Fatal("caught Error result is still raised")
+	}
+}
+
+// TestParseReportsIndependentErrorsWithoutExecuting checks that a syntax error
+// and a separate lexical error are both reported without running the program.
+func TestParseReportsIndependentErrorsWithoutExecuting(t *testing.T) {
+	env := object.NewEnvironment()
+	result := Run("x = 1\nfn(42) {}\n@", "test.monkey", "", true, env)
+	evalErr, ok := result.(*object.Error)
+	if !ok || evalErr.Kind != object.SyntaxError || len(evalErr.Additional) != 1 || evalErr.Additional[0].Kind != object.LexicalError {
+		t.Fatalf("expected one syntax and one lexical diagnostic, got %v", result)
+	}
+	if _, ok := env.Get("x"); ok {
+		t.Fatal("program ran despite parse errors")
+	}
+}
+
+// TestFinallyRunsBeforeUncaughtError checks that cleanup takes effect before
+// the original uncaught error is returned.
+func TestFinallyRunsBeforeUncaughtError(t *testing.T) {
+	env := object.NewEnvironment()
+	result := Run(`try { throw error("boom") } finally { cleaned = true }`, "test.monkey", "", true, env)
+	evalErr, ok := result.(*object.Error)
+	if !ok || evalErr.Message != "boom" {
+		t.Fatalf("expected original error, got %v", result)
+	}
+	if value, ok := env.Get("cleaned"); !ok || value.Inspect() != "true" {
+		t.Fatal("finally did not run")
+	}
+}
+
+// TestCallFrameNames checks how arity errors and traces name aliases, selectors,
+// builtin callbacks, and anonymous calls.
+func TestCallFrameNames(t *testing.T) {
+	for _, tc := range []struct{ setup, call, name string }{
+		{"work = fn(x) { x }\nalias = work", `alias()`, "alias"},
+		{`api = {"inner": {"work": fn(x) { x }}}`, `api.inner.work()`, "api.inner.work"},
+		{"", `array_map([1], fn(x, y, z) { x })`, "array_map callback"},
+	} {
+		checkCaughtBuiltinError(t, object.NewEnvironment(), tc.setup, tc.call, tc.name+": expected at least")
+	}
+
+	for _, tc := range []struct{ source, want string }{
+		{`api = {"work": fn() { throw error("boom") }}` + "\napi.work()", "called from test.monkey:2:9 (api.work)"},
+		{`fn() { throw error("boom") }()`, "(anonymous)"},
+	} {
+		result := Run(tc.source, "test.monkey", "", true, object.NewEnvironment())
+		evalErr, ok := object.AsRaisedError(result)
+		if !ok || !strings.Contains(evalErr.Inspect(), tc.want) {
+			t.Errorf("expected trace containing %q, got %v", tc.want, result)
+		}
+	}
+}
+
+// TestRethrowKeepsPositionAndCallers checks that rethrowing preserves the
+// original throw position and caller trace.
+func TestRethrowKeepsPositionAndCallers(t *testing.T) {
+	const source = "f = fn() {\n  throw error(\"boom\")\n}\ntry { f() } catch (e) { throw e } finally {}"
+	result := Run(source, "test.monkey", "", true, object.NewEnvironment())
+	evalErr, ok := result.(*object.Error)
+	if !ok {
+		t.Fatalf("expected uncaught error, got %T", result)
+	}
+	want := "test.monkey:2:3: RuntimeError: boom\n  called from test.monkey:4:8 (f)"
+	if evalErr.Inspect() != want {
+		t.Fatalf("got %q; want %q", evalErr.Inspect(), want)
+	}
+}
+
+// TestErrorDetails exposes additional diagnostics and call frames as independent snapshots.
+func TestErrorDetails(t *testing.T) {
+	dir := t.TempDir()
+	file := writeModule(t, dir, "invalid.monkey", "@\n  $")
+	source := fmt.Sprintf(`load = fn() { require(%q) }
+try { load() } catch (err) {
+    details = err.additional
+    details[0].message = "changed"
+    frames = err.trace
+    frames[0].name = "changed"
+    [len(err.additional), err.additional[0].kind, err.additional[0].message,
+     err.additional[0].file, err.additional[0].line, err.additional[0].column,
+     len(err.trace), err.trace[0].name, err.trace[0].file, err.trace[0].line,
+     err.trace[0].column, err.trace[1].name, err.trace[1].line]
+}`, file)
+	result := Run(source, "main.monkey", dir, true, object.NewEnvironment())
+	want := fmt.Sprintf(`[1, LexicalError, unexpected character "$", %s, 2, 3, 2, require, main.monkey, 1, 22, load, 2]`, file)
+	if result == nil || result.Inspect() != want {
+		t.Fatalf("expected %q, got %v", want, result)
+	}
+
+	result = Run(`err = error("not raised")
+[len(err.additional), len(err.trace)]`, "main.monkey", dir, true, object.NewEnvironment())
+	if result == nil || result.Inspect() != "[0, 0]" {
+		t.Fatalf("expected empty arrays, got %v", result)
+	}
+}
+
+// TestRequirePreservesModuleDiagnostics checks that lexical, syntax, and runtime
+// errors retain their kind and location in the required module.
+func TestRequirePreservesModuleDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "module.monkey")
+	for _, tc := range []struct {
+		source string
+		kind   object.ErrorKind
+	}{
+		{"# module\n  @", object.LexicalError},
+		{"# module\n  fn(1) {}", object.SyntaxError},
+		{"# module\n  missing", object.RuntimeError},
+	} {
+		if err := os.WriteFile(file, []byte(tc.source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		result := Run(fmt.Sprintf("require(%q)", file), "main.monkey", dir, true, object.NewEnvironment())
+		evalErr, ok := result.(*object.Error)
+		if !ok || evalErr.Kind != tc.kind || evalErr.Position.File != file || evalErr.Position.Line != 2 {
+			t.Fatalf("expected located %s from required file, got %v", tc.kind, result)
+		}
+		if !strings.Contains(evalErr.Inspect(), "called from main.monkey:1:8 (require)") {
+			t.Fatalf("missing require call site: %s", evalErr.Inspect())
+		}
+		caught := Run(fmt.Sprintf("try { require(%q) } catch (e) { e.file }", file), "main.monkey", dir, true, object.NewEnvironment())
+		if caught == nil || caught.Inspect() != file {
+			t.Fatalf("expected caught error with module path, got %v", caught)
+		}
+	}
+}
+
+// TestRequireCachesAcrossCallsAndModules checks that direct and indirect loads
+// share one module instance per runtime, even when paths differ.
+func TestRequireCachesAcrossCallsAndModules(t *testing.T) {
+	dir := t.TempDir()
+	leaf := writeModule(t, dir, "leaf.monkey", moduleExecutionMarker(dir)+`Value = 42`)
+	parent := writeModule(t, dir, "parent.monkey", `Leaf = require(DIR + "/leaf.monkey")`)
+	env := object.NewEnvironment()
+	source := fmt.Sprintf(`
+load = fn() { require(%q) }
+first = load().Leaf
+second = require(%q)
+[first == second, second.Value]`, parent, dir+string(filepath.Separator)+"."+string(filepath.Separator)+"leaf.monkey")
+	assertModuleResult(t, Run(source, "main.monkey", dir, true, env), "[true, 42]")
+	assertModuleResult(t, Run(fmt.Sprintf(`require(%q) == first`, leaf), "main.monkey", dir, true, env), "true")
+	assertModuleExecutions(t, dir, 1)
+
+	otherEnv := object.NewEnvironment()
+	assertModuleResult(t, Run(fmt.Sprintf(`require(%q).Value`, leaf), "main.monkey", dir, true, otherEnv), "42")
+	assertModuleExecutions(t, dir, 2)
+}
+
+// TestRequireSourceDefaults checks that module functions keep their own source metadata.
+func TestRequireSourceDefaults(t *testing.T) {
+	dir := t.TempDir()
+	file := writeModule(t, dir, "source.monkey", `FILE = "override"
+DIR = "override"
+MAIN = true
+del FILE, DIR, MAIN
+Source = fn() { [FILE, DIR, MAIN] }`)
+	source := fmt.Sprintf(`module = require(%q)
+[module.Source(), module.FILE, module.DIR, module.MAIN, FILE, DIR, MAIN]`, file)
+	result := Run(source, "main.monkey", "main-dir", true, object.NewEnvironment())
+	assertModuleResult(t, result, fmt.Sprintf("[[%s, %s, false], null, null, null, main.monkey, main-dir, true]", file, dir))
+}
+
+// TestRequireResolvesSymlinkAliases checks that a symlink and its target share
+// one cached module instance.
+func TestRequireResolvesSymlinkAliases(t *testing.T) {
+	dir := t.TempDir()
+	file := writeModule(t, dir, "original.monkey", moduleExecutionMarker(dir))
+	alias := filepath.Join(dir, "alias.monkey")
+	if err := os.Symlink(file, alias); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	source := fmt.Sprintf(`require(%q) == require(%q)`, alias, file)
+	assertModuleResult(t, Run(source, "main.monkey", dir, true, object.NewEnvironment()), "true")
+	assertModuleExecutions(t, dir, 1)
+}
+
+// TestRequireCachesModuleErrorsWithoutCachingCallerTrace checks that a module
+// that raises an error runs once but each load reports its own call site.
+func TestRequireCachesModuleErrorsWithoutCachingCallerTrace(t *testing.T) {
+	dir := t.TempDir()
+	file := writeModule(t, dir, "broken.monkey", moduleExecutionMarker(dir)+`throw error("broken")`)
+	env := object.NewEnvironment()
+	source := fmt.Sprintf("try { require(%q) } catch (err) { first = err }\ntry { require(%q) } catch (err) { second = err }\nfirst == second", file, file)
+	assertModuleResult(t, Run(source, "main.monkey", dir, true, env), "true")
+	assertModuleExecutions(t, dir, 1)
+	binding, ok := env.Get("second")
+	evalErr, isError := binding.(*object.Error)
+	if !ok || !isError || evalErr.Position.File != file || len(evalErr.Trace) != 1 || evalErr.Trace[0].Position.Line != 2 {
+		t.Fatalf("expected module origin and only the second call site, got %v", binding)
+	}
+}
+
+// TestRequireRejectsCircularLoads checks that a two-module dependency cycle
+// raises an error naming the module being loaded again.
+func TestRequireRejectsCircularLoads(t *testing.T) {
+	dir := t.TempDir()
+	first := writeModule(t, dir, "first.monkey", `require(DIR + "/second.monkey")`)
+	writeModule(t, dir, "second.monkey", `require(DIR + "/first.monkey")`)
+	result := Run(fmt.Sprintf(`require(%q)`, first), "main.monkey", dir, true, object.NewEnvironment())
+	evalErr, ok := object.AsRaisedError(result)
+	if !ok || !strings.Contains(evalErr.Message, "require: circular load") || !strings.Contains(evalErr.Message, "first.monkey") {
+		t.Fatalf("expected circular load error, got %v", result)
+	}
+}
+
+// TestRequireDoesNotReexecuteEntryScript checks that requiring the running entry
+// script reports a circular load instead of executing it again.
+func TestRequireDoesNotReexecuteEntryScript(t *testing.T) {
+	dir := t.TempDir()
+	source := `print("main loaded")
+	try { require(FILE) } catch (err) { err.message }`
+	file := writeModule(t, dir, "main.monkey", source)
+	env, output := moduleTestEnvironment()
+	result := Run(source, file, dir, true, env)
+	if result == nil || !strings.HasPrefix(result.Inspect(), "require: circular load") {
+		t.Fatalf("expected a circular load error from requiring the entry script, got %v", result)
+	}
+	if got := output.String(); got != "main loaded\n" {
+		t.Fatalf("expected one execution of the entry script, got %q", got)
+	}
+}
+
+func moduleExecutionMarker(dir string) string {
+	return fmt.Sprintf("marker = open(%q, \"a\")\nwrite(marker, \"x\")\nclose(marker)\n", filepath.Join(dir, "executions"))
+}
+
+func assertModuleExecutions(t *testing.T, dir string, want int) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "executions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != strings.Repeat("x", want) {
+		t.Fatalf("expected %d execution markers, got %q", want, data)
+	}
+}
+
+func writeModule(t *testing.T, dir, name, source string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func moduleTestEnvironment() (*object.Environment, *strings.Builder) {
+	env := object.NewEnvironment()
+	output := &strings.Builder{}
+	env.Set("STDOUT", &object.Resource{Kind: "TEST", Handle: output})
+	return env, output
+}
+
+func assertModuleResult(t *testing.T, result object.Object, expected string) {
+	t.Helper()
+	if result == nil || result.Inspect() != expected {
+		t.Fatalf("expected %q, got %v", expected, result)
+	}
+}
+
+// TestSpreadAndRest covers expansion, ordered hash merging, and rest binding.
+func TestSpreadAndRest(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{`x = [2, 3]
+[1, ...x, 4, ...[]]`, "[1, 2, 3, 4]"},
+		{`collect = fn(first = 1, ...rest) { [first, rest] }
+[collect(), collect(...[2, 3], 4)]`, "[[1, []], [2, [3, 4]]]"},
+		{`collect = fn(...args) { args[0] = 42
+[args[0], arguments[0]] }
+collect(1)`, "[42, 1]"},
+		{`h = {"key": 1}
+a = {"key": 0, ...h, "key": 2}
+b = {"key": 0, ...h}
+[a.key, b.key, h.key]`, "[2, 1, 1]"},
+		{`counter = [0]
+next = fn() { counter[0] = counter[0] + 1
+counter[0] }
+h = {"x": next(), ...{"y": next()}, "z": next()}
+[h.x, h.y, h.z]`, "[1, 2, 3]"},
+	} {
+		result := Run(tc.source, "spread.monkey", "", true, object.NewEnvironment())
+		if result == nil || result.Inspect() != tc.want {
+			t.Errorf("evaluating %q: got %v, want %s", tc.source, result, tc.want)
+		}
+	}
+}
+
+// TestInvalidSpreadOperands verifies that spread errors are catchable and located at the ellipsis.
+func TestInvalidSpreadOperands(t *testing.T) {
+	for _, tc := range []struct {
+		source, message string
+		col             int
+	}{
+		{`[...1]`, "spread: expected an ARRAY, got INTEGER", 2},
+		{`len(...{})`, "spread: expected an ARRAY, got HASH", 5},
+		{`{...[]}`, "hash spread: expected a HASH, got ARRAY", 2},
+	} {
+		result := Run("try {\n"+tc.source+"\n} catch (err) { err }", "spread.monkey", "", true, object.NewEnvironment())
+		err, ok := result.(*object.Error)
+		if !ok || err.Message != tc.message || err.Position.Line != 2 || err.Position.Column != tc.col {
+			t.Errorf("evaluating %q: got %v, want error %q at 2:%d", tc.source, result, tc.message, tc.col)
+		}
+		if _, raised := object.AsRaisedError(result); raised {
+			t.Errorf("spread error was not caught: %v", result)
+		}
+	}
+}
+
+// TestPredefinedBindingsCanBeOverriddenAndDeleted verifies ordinary lookup across evaluations.
+func TestPredefinedBindingsCanBeOverriddenAndDeleted(t *testing.T) {
+	env := object.NewEnvironment()
+	result := Run(`print = fn(value) { value + 1 }
+VERSION = "custom"
+FILE = "changed"
+DIR = "elsewhere"
+MAIN = false
+[print(2), VERSION, FILE, DIR, MAIN]`, "bindings.monkey", "source-dir", true, env)
+	if result == nil || result.Inspect() != "[3, custom, changed, elsewhere, false]" {
+		t.Fatalf("expected overridden bindings, got %v", result)
+	}
+	Run(`del print, VERSION, FILE, DIR, MAIN, missing`, "bindings.monkey", "source-dir", true, env)
+	if result := Run(`type(print)`, "bindings.monkey", "", true, env); result == nil || result.Inspect() != "BUILTIN" {
+		t.Fatalf("expected original print after del, got %v", result)
+	}
+	if result := Run(`del VERSION
+VERSION`, "bindings.monkey", "", true, env); result != VERSION {
+		t.Fatalf("expected original VERSION after del, got %v", result)
+	}
+	if _, ok := env.Get("VERSION"); ok {
+		t.Fatal("builtin VERSION should not be stored in the environment")
+	}
+	if result := Run(`[FILE, DIR, MAIN]`, "bindings.monkey", "source-dir", true, env); result == nil || result.Inspect() != "[bindings.monkey, source-dir, true]" {
+		t.Fatalf("expected original source bindings after del, got %v", result)
+	}
+}
+
+// TestDeleteBuiltinOverride checks lookup after deleting overrides in their own scopes.
+func TestDeleteBuiltinOverride(t *testing.T) {
+	result := Run(`original = len
+len = fn(x) { 99 }
+check = fn() {
+    len = fn(x) { 42 }
+    before = len([])
+    del len
+    outer = len([])
+    del len
+    [before, outer, len([])]
+}
+observed = check()
+del len
+[...observed, len == original, len([1, 2])]`, "bindings.monkey", "", true, object.NewEnvironment())
+	if result == nil || result.Inspect() != "[42, 99, 99, true, 2]" {
+		t.Fatalf("expected lexical overrides followed by the original builtin, got %v", result)
+	}
+}
+
+// TestDeleteItems covers shared containers and left-to-right deletion.
+func TestDeleteItems(t *testing.T) {
+	source := `arr = [1, 2, 3, 4]
+alias = arr
+hash = {"name": "Monkey", "nested": {"keep": 42, "drop": 0}}
+x = 99
+del x, arr[0], arr[1], hash["name"], hash.nested.drop, hash.missing
+[alias, hash.name, hash.nested.drop, hash.nested.keep]`
+	env := object.NewEnvironment()
+	result := Run(source, "delete.monkey", "", true, env)
+	if result == nil || result.Inspect() != "[[2, 4], null, null, 42]" {
+		t.Fatalf("unexpected remaining items: %v", result)
+	}
+	if _, ok := env.Get("x"); ok {
+		t.Fatal("expected x to be deleted")
+	}
+}
+
+// TestDeleteOuterContainerItems checks that indexed deletion can mutate an outer container.
+func TestDeleteOuterContainerItems(t *testing.T) {
+	result := Run(`arr = [1, 2]
+hash = {"drop": 3, "keep": 4}
+remove = fn() {
+    del arr, hash
+    del arr[0], hash["drop"]
+}
+remove()
+[arr, hash.drop, hash.keep]`, "delete.monkey", "", true, object.NewEnvironment())
+	if result == nil || result.Inspect() != "[[2], null, 4]" {
+		t.Fatalf("expected the outer bindings to survive with their items deleted, got %v", result)
+	}
+}
+
+// TestDeleteErrors checks that invalid syntax is rejected and invalid indices are catchable.
+func TestDeleteErrors(t *testing.T) {
+	for _, source := range []string{`del "x"`, `del x, 42`, `del x = 1`, `del x,`, `del`} {
+		result := Run(source, "delete.monkey", "", true, object.NewEnvironment())
+		if err, ok := object.AsRaisedError(result); !ok || err.Kind != object.SyntaxError {
+			t.Errorf("expected syntax error for %q, got %v", source, result)
+		}
+	}
+	for _, tc := range []struct{ source, want string }{
+		{`del arr[2]`, "del: array index out of range: 2"},
+		{`del arr["bad"]`, "del: array index must be an INTEGER, got STRING"},
+		{`del hash[[]]`, "del: unusable as hash key: ARRAY"},
+		{`del "text"[0]`, "del: cannot delete an item from STRING"},
+	} {
+		result := Run("arr = [1]\nhash = {}\ntry { "+tc.source+" } catch (err) { err.message }", "delete.monkey", "", true, object.NewEnvironment())
+		if result == nil || result.Inspect() != tc.want {
+			t.Errorf("evaluating %q: got %v, want %q", tc.source, result, tc.want)
+		}
+	}
 }
