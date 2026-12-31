@@ -6,6 +6,7 @@ import (
 	"monkey/object"
 	"monkey/typing"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -17,6 +18,7 @@ func init() {
 		"str_upper":   strings.ToUpper,
 		"str_lower":   strings.ToLower,
 		"str_trim":    strings.TrimSpace,
+		"str_reverse": reverseString,
 		"str_ucfirst": upperFirst,
 		"str_ucwords": upperWords,
 	} {
@@ -122,6 +124,12 @@ func sliceBounds(length int, args []object.Object) (start, end int) {
 		end = max(start, bound(args[2].(*object.Integer).Value))
 	}
 	return start, end
+}
+
+func reverseString(text string) string {
+	runes := []rune(text)
+	slices.Reverse(runes)
+	return string(runes)
 }
 
 func upperFirst(text string) string {

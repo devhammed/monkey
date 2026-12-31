@@ -688,6 +688,7 @@ func TestMathBuiltins(t *testing.T) {
 func TestStringBuiltins(t *testing.T) {
 	for _, tc := range []struct{ source, want string }{
 		{`[str_chars("é😀x"), len("é😀x"), str_chars("")]`, `[3, 7, 0]`},
+		{`[str_reverse("hello"), str_reverse("é😀x"), str_reverse("")]`, `[olleh, x😀é, ]`},
 		{`[str_slice("é😀x", 1, -1), str_slice("é😀x", -2), str_slice("abc", 2, 1)]`, `[😀, 😀x, ]`},
 		{`[str_upper("café"), str_lower("ÉCOLE"), str_ucfirst("éclair"), str_ucwords("élan élise")]`, "[CAFÉ, école, Éclair, Élan\u2003Élise]"},
 		{`[str_index("é😀x", "x"), str_index("abc", "z"), str_contains("é😀x", "😀"), str_has_prefix("abc", "ab"), str_has_suffix("abc", "bc")]`, `[2, -1, true, true, true]`},
@@ -714,7 +715,8 @@ array_unshift(arr, 4, 5)
 		{"copies", `arr = [3, 1, 2]
 part = array_slice(arr, -2, 9)
 part[0] = 42
-[array_reverse(arr), array_concat(arr, [], [4]), array_sort(arr), array_sort(["b", "a"], true), arr, part]`, `[[2, 1, 3], [3, 1, 2, 4], [1, 2, 3], [b, a], [3, 1, 2], [42, 2]]`},
+[array_reverse(arr), array_concat(arr, [], [4]), array_sort(arr), array_sort(["b", "a"], DESC), arr, part]`, `[[2, 1, 3], [3, 1, 2, 4], [1, 2, 3], [b, a], [3, 1, 2], [42, 2]]`},
+		{"explicit sort order", `[ASC, DESC, array_sort([3, 1, 2], ASC), array_sort([3, 1, 2], "DESC")]`, `[ASC, DESC, [1, 2, 3], [3, 2, 1]]`},
 		{"search and join", `[array_index([1, 2], 2.0), array_index([], "a"), array_contains(["a"], "a"), array_join(["a", "b"], "-")]`, `[1, -1, true, a-b]`},
 		{"filter", `array_filter([4, 5, 6], fn(value, index) { index > 0 })`, `[5, 6]`},
 		{"callback mutation", `arr = [1, 2, 3]
@@ -730,6 +732,33 @@ values = array_map(arr, fn(value) {
 				t.Fatalf("got %v; want %s", result, tc.want)
 			}
 		})
+	}
+}
+
+// TestArraySortComparator checks stable custom ordering without changing the input.
+func TestArraySortComparator(t *testing.T) {
+	result := Run(`rows = [{"id": "a", "rank": 2}, {"id": "b", "rank": 1}, {"id": "c", "rank": 2}]
+sorted = array_sort(rows, fn(a, b) { (a.rank - b.rank) / 2.0 })
+ids = fn(values) { array_map(values, fn(value) { value.id }) }
+[ids(sorted), ids(rows), array_sort([1, 3, 2], fn(a, b) { b - a })]`, "sort.monkey", "", true, object.NewEnvironment())
+	if result == nil || result.Inspect() != "[[b, a, c], [a, b, c], [3, 2, 1]]" {
+		t.Fatalf("expected stable custom ordering on a copy, got %v", result)
+	}
+}
+
+// TestArraySortComparatorError checks that the first raised error stops callback execution.
+func TestArraySortComparatorError(t *testing.T) {
+	result := Run(`calls = [0]
+saved = error("cannot compare")
+values = [3, 1, 2]
+try {
+    array_sort(values, fn(a, b) {
+        calls[0] = calls[0] + 1
+        throw saved
+    })
+} catch (err) { [err == saved, calls[0], values] }`, "sort.monkey", "", true, object.NewEnvironment())
+	if result == nil || result.Inspect() != "[true, 1, [3, 1, 2]]" {
+		t.Fatalf("expected the original error after one comparator call, got %v", result)
 	}
 }
 
@@ -751,6 +780,10 @@ func TestUtilityBuiltinErrors(t *testing.T) {
 		{"filter propagates callback errors", "", `array_filter([1], len)`, `len: expected exactly 1 argument (2 given)`},
 		{"join element type", "", `array_join(["a", 1])`, "array_join: expected element at index 1 to be `STRING`"},
 		{"sort element type", "", `array_sort([1, "a"])`, `array_sort: expected only strings or only numbers`},
+		{"sort option type", "", `array_sort([], true)`, `array_sort: second argument must be ASC, DESC, or a function, got BOOLEAN`},
+		{"sort option value", "", `array_sort([], "desc")`, `array_sort: second argument must be ASC, DESC, or a function, got "desc"`},
+		{"sort comparator result type", "", `array_sort([2, 1], fn(a, b) { true })`, `array_sort: comparator must return an INTEGER or FLOAT, got BOOLEAN`},
+		{"sort comparator non-finite result", "", `array_sort([2, 1], fn(a, b) { FLOAT_MAX * 2 })`, `array_sort: comparator must return a finite number`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkCaughtBuiltinError(t, object.NewEnvironment(), tc.setup, tc.call, tc.want)

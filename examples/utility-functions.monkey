@@ -6,7 +6,7 @@ print(str_format("Hello, %s! Your initials start with %s.", name, str_slice(name
 
 words = str_split("pear,apple,plum", ",")
 short_words = array_filter(words, fn(word) { len(word) < 5 })
-print("Short fruit names: ", array_join(array_sort(short_words), ", "))
+print("Short fruit names: ", array_join(array_sort(short_words, ASC), ", "))
 
 try {
     math_sqrt(-1)
