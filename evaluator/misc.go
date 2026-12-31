@@ -113,18 +113,3 @@ func init() {
 		},
 	}
 }
-
-func moduleCacheKey(abs string) string {
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return resolved
-	}
-	return abs
-}
-
-func cacheModuleResult(env *object.Environment, key string, result object.Object) object.Object {
-	if !isRaisedError(result) {
-		result = env.Exports()
-	}
-	env.CacheModule(key, result)
-	return result
-}

@@ -1,7 +1,6 @@
 package evaluator
 
 import (
-	"cmp"
 	"math"
 	"monkey/object"
 	"monkey/typing"
@@ -667,36 +666,4 @@ func init() {
 			return value
 		},
 	}
-}
-
-func isFiniteMathFloat(v float64) bool {
-	return !math.IsNaN(v) && !math.IsInf(v, 0)
-}
-
-func compareMathNumbers(a, b object.Object) int {
-	if ai, ok := a.(*object.Integer); ok {
-		if bi, ok := b.(*object.Integer); ok {
-			return cmp.Compare(ai.Value, bi.Value)
-		}
-		return compareMathIntFloat(ai.Value, b.(*object.Float).Value)
-	}
-	if bi, ok := b.(*object.Integer); ok {
-		return -compareMathIntFloat(bi.Value, a.(*object.Float).Value)
-	}
-	return cmp.Compare(a.(*object.Float).Value, b.(*object.Float).Value)
-}
-
-func compareMathIntFloat(i int64, f float64) int {
-	// Compare with the truncated float first, without rounding the integer.
-	if f < -0x1p63 {
-		return 1
-	}
-	if f >= 0x1p63 {
-		return -1
-	}
-	truncated := int64(f)
-	if order := cmp.Compare(i, truncated); order != 0 {
-		return order
-	}
-	return cmp.Compare(float64(truncated), f)
 }

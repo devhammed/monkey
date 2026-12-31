@@ -233,20 +233,6 @@ func init() {
 	}}
 }
 
-// sliceBounds normalizes half-open bounds after the caller has checked argument types.
-func sliceBounds(length int, args []object.Object) (start, end int) {
-	bound := func(index int64) int {
-		if index < 0 {
-			index += int64(length)
-		}
-		return int(min(max(index, 0), int64(length)))
-	}
-	start, end = bound(args[1].(*object.Integer).Value), length
-	if len(args) == 3 {
-		end = max(start, bound(args[2].(*object.Integer).Value))
-	}
-	return start, end
-}
-
-// Each directive consumes one value; argument indexes and dynamic widths are not supported.
+// stringFormatDirective recognizes the next supported str_format directive.
+// Each directive consumes one value; argument indexes and dynamic widths are unsupported.
 var stringFormatDirective = regexp.MustCompile(`^%[-+ #0]*([0-9]*)(?:\.([0-9]+))?([sqdoxXbfeEgGtv])`)

@@ -37,6 +37,9 @@ func Start() {
 	run(os.Stdin, os.Stdout, os.Stderr, cwd)
 }
 
+// run reads a REPL session into one persistent environment. It waits for more
+// input when the parser reports an incomplete submission, and reports any
+// remaining diagnostic at EOF. The cwd is exposed to Monkey as DIR.
 func run(in io.Reader, out, errOut io.Writer, cwd string) {
 	env := object.NewEnvironment()
 	scanner := bufio.NewScanner(in)

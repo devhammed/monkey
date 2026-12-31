@@ -20,12 +20,14 @@ type Node interface {
 // Statement is a node that can appear in a program or block's statement list.
 type Statement interface {
 	Node
+	// statementNode marks a node as a statement rather than an expression.
 	statementNode()
 }
 
 // Expression is a node that represents an expression.
 type Expression interface {
 	Node
+	// expressionNode marks a node as an expression rather than a statement.
 	expressionNode()
 }
 
@@ -74,6 +76,7 @@ type Identifier struct {
 	Value string
 }
 
+// expressionNode makes Identifier satisfy Expression.
 func (i *Identifier) expressionNode() {}
 
 // TokenLiteral returns the identifier token's literal.
@@ -97,6 +100,7 @@ type ReturnStatement struct {
 	ReturnValue Expression
 }
 
+// statementNode makes ReturnStatement satisfy Statement.
 func (rs *ReturnStatement) statementNode() {}
 
 // TokenLiteral returns the return keyword token's literal.
@@ -107,7 +111,7 @@ func (rs *ReturnStatement) TokenLiteral() string {
 // Position returns the return keyword's position.
 func (rs *ReturnStatement) Position() token.Position { return rs.Token.Position }
 
-// String formats the return statement with its value, if present,.
+// String formats the return keyword followed by a space and the value, if present.
 func (rs *ReturnStatement) String() string {
 	var out bytes.Buffer
 	out.WriteString(rs.TokenLiteral())
@@ -128,6 +132,7 @@ type ExpressionStatement struct {
 	Expression Expression
 }
 
+// statementNode makes ExpressionStatement satisfy Statement.
 func (es *ExpressionStatement) statementNode() {}
 
 // TokenLiteral returns the first token's literal.
@@ -163,6 +168,7 @@ type FloatLiteral struct {
 	Value float64
 }
 
+// expressionNode makes FloatLiteral satisfy Expression.
 func (fl *FloatLiteral) expressionNode() {}
 
 // TokenLiteral returns the floating-point token's literal.
@@ -178,6 +184,7 @@ func (fl *FloatLiteral) String() string {
 	return fl.Token.Literal
 }
 
+// expressionNode makes IntegerLiteral satisfy Expression.
 func (il *IntegerLiteral) expressionNode() {}
 
 // TokenLiteral returns the integer token's literal.
@@ -203,6 +210,7 @@ type PrefixExpression struct {
 	Right Expression
 }
 
+// expressionNode makes PrefixExpression satisfy Expression.
 func (pe *PrefixExpression) expressionNode() {}
 
 // TokenLiteral returns the operator token's literal.
@@ -237,6 +245,7 @@ type InfixExpression struct {
 	Right Expression
 }
 
+// expressionNode makes InfixExpression satisfy Expression.
 func (oe *InfixExpression) expressionNode() {}
 
 // TokenLiteral returns the operator token's literal.
@@ -270,6 +279,7 @@ type Boolean struct {
 	Value bool
 }
 
+// expressionNode makes Boolean satisfy Expression.
 func (b *Boolean) expressionNode() {}
 
 // TokenLiteral returns the Boolean keyword token's literal.
@@ -291,6 +301,7 @@ type Null struct {
 	Token token.Token
 }
 
+// expressionNode makes Null satisfy Expression.
 func (b *Null) expressionNode() {}
 
 // TokenLiteral returns the null keyword token's literal.
@@ -319,6 +330,7 @@ type IfExpression struct {
 	Alternative *BlockStatement
 }
 
+// expressionNode makes IfExpression satisfy Expression.
 func (ie *IfExpression) expressionNode() {}
 
 // TokenLiteral returns the if keyword token's literal.
@@ -354,6 +366,7 @@ type BlockStatement struct {
 	Statements []Statement
 }
 
+// statementNode makes BlockStatement satisfy Statement.
 func (bs *BlockStatement) statementNode() {}
 
 // TokenLiteral returns the opening brace's literal, or an empty string for a block with no token.
@@ -364,7 +377,7 @@ func (bs *BlockStatement) TokenLiteral() string {
 // Position returns the opening brace's position, or the zero position for a block with no token.
 func (bs *BlockStatement) Position() token.Position { return bs.Token.Position }
 
-// String concatenates the statements' debug representations without braces or separators.
+// String joins the statements' debug representations with newlines and omits the enclosing braces.
 func (bs *BlockStatement) String() string {
 	var out bytes.Buffer
 
@@ -409,6 +422,7 @@ type FunctionLiteral struct {
 	Body *BlockStatement
 }
 
+// expressionNode makes FunctionLiteral satisfy Expression.
 func (fl *FunctionLiteral) expressionNode() {}
 
 // TokenLiteral returns the fn keyword token's literal.
@@ -447,6 +461,7 @@ type CallExpression struct {
 	Arguments []Expression
 }
 
+// expressionNode makes CallExpression satisfy Expression.
 func (ce *CallExpression) expressionNode() {}
 
 // TokenLiteral returns the opening parenthesis token's literal.
@@ -482,6 +497,7 @@ type StringLiteral struct {
 	Value string
 }
 
+// expressionNode makes StringLiteral satisfy Expression.
 func (sl *StringLiteral) expressionNode() {}
 
 // TokenLiteral returns the token literal, which is decoded text for a string token.
@@ -501,6 +517,7 @@ type ArrayLiteral struct {
 	Elements []Expression
 }
 
+// expressionNode makes ArrayLiteral satisfy Expression.
 func (al *ArrayLiteral) expressionNode() {}
 
 // TokenLiteral returns the opening bracket token's literal.
@@ -535,6 +552,7 @@ type IndexExpression struct {
 	Index Expression
 }
 
+// expressionNode makes IndexExpression satisfy Expression.
 func (ie *IndexExpression) expressionNode() {}
 
 // TokenLiteral returns the opening bracket or dot token's literal.
@@ -566,6 +584,7 @@ type SpreadExpression struct {
 	Value Expression
 }
 
+// expressionNode makes SpreadExpression satisfy Expression.
 func (se *SpreadExpression) expressionNode() {}
 
 // TokenLiteral returns the ellipsis token's literal.
@@ -580,6 +599,8 @@ func (se *SpreadExpression) String() string { return se.TokenLiteral() + se.Valu
 // HashEntry holds a key-value pair or a spread. For a spread, Key is nil and
 // Value is a *SpreadExpression.
 type HashEntry struct {
+	// Key is the key expression, or nil for a spread.
+	// Value is the value expression, or the spread expression itself.
 	Key, Value Expression
 }
 
@@ -591,6 +612,7 @@ type HashLiteral struct {
 	Pairs []HashEntry
 }
 
+// expressionNode makes HashLiteral satisfy Expression.
 func (hl *HashLiteral) expressionNode() {}
 
 // TokenLiteral returns the opening brace token's literal.
@@ -631,6 +653,7 @@ type AssignmentExpression struct {
 	Value Expression
 }
 
+// expressionNode makes AssignmentExpression satisfy Expression.
 func (ae *AssignmentExpression) expressionNode() {}
 
 // TokenLiteral returns the assignment operator token's literal.
@@ -668,6 +691,7 @@ type TryStatement struct {
 	Finally *BlockStatement
 }
 
+// statementNode makes TryStatement satisfy Statement.
 func (s *TryStatement) statementNode() {}
 
 // TokenLiteral returns the try keyword token's literal.
@@ -709,6 +733,7 @@ type ThrowStatement struct {
 	Value Expression
 }
 
+// statementNode makes ThrowStatement satisfy Statement.
 func (s *ThrowStatement) statementNode() {}
 
 // TokenLiteral returns the throw keyword token's literal.
@@ -733,6 +758,7 @@ type DeleteStatement struct {
 	Targets []Expression
 }
 
+// statementNode makes DeleteStatement satisfy Statement.
 func (s *DeleteStatement) statementNode() {}
 
 // TokenLiteral returns the del keyword token's literal.
@@ -758,6 +784,7 @@ type Comment struct {
 	Value string
 }
 
+// statementNode makes Comment satisfy Statement so it can appear in a statement list.
 func (c *Comment) statementNode() {}
 
 // TokenLiteral returns the comment token's text, without the leading #.

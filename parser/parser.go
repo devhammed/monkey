@@ -1,3 +1,4 @@
+// Package parser builds Monkey syntax trees from lexer tokens and collects source diagnostics.
 package parser
 
 import (
@@ -10,10 +11,11 @@ import (
 	"strconv"
 )
 
-// Precedence represents the binding power of an operator
+// Precedence represents the binding power of an operator.
 type Precedence int
 
 const (
+	// Reserve zero so LOWEST is the first usable precedence.
 	_ Precedence = iota
 	// LOWEST is the starting precedence for a full expression.
 	LOWEST
@@ -35,6 +37,7 @@ const (
 	INDEX
 )
 
+// precedences maps infix and postfix tokens to their binding powers.
 var precedences = map[token.Type]Precedence{
 	token.ASSIGN:   ASSIGN,
 	token.EQ:       EQUALS,
@@ -51,23 +54,34 @@ var precedences = map[token.Type]Precedence{
 }
 
 type (
+	// prefixParseFn starts an expression at the current token.
 	prefixParseFn func() ast.Expression
-	infixParseFn  func(ast.Expression) ast.Expression
+	// infixParseFn extends a parsed left operand using the current token.
+	infixParseFn func(ast.Expression) ast.Expression
 )
 
 // Parser builds a Monkey AST and collects source diagnostics.
 type Parser struct {
-	diagnostics    []object.Diagnostic
-	reported       map[token.Position]bool
-	curToken       token.Token
-	peekToken      token.Token
-	inFinally      bool
-	l              *lexer.Lexer
-	infixParseFns  map[token.Type]infixParseFn
+	// diagnostics holds lexical and syntax errors in the order they were reported.
+	diagnostics []object.Diagnostic
+	// reported tracks positions that already have a diagnostic.
+	reported map[token.Position]bool
+	// curToken is the token the active parse routine is handling.
+	curToken token.Token
+	// peekToken is the next token, available without advancing the parser.
+	peekToken token.Token
+	// inFinally marks a finally scope where return is not allowed; nested functions start a new scope.
+	inFinally bool
+	// l supplies tokens as the parser advances.
+	l *lexer.Lexer
+	// infixParseFns maps tokens that extend an existing expression to their handlers.
+	infixParseFns map[token.Type]infixParseFn
+	// prefixParseFns maps tokens that can start an expression to their handlers.
 	prefixParseFns map[token.Type]prefixParseFn
 }
 
 // New creates a parser for the given lexer.
+// It registers expression handlers and primes the current token and lookahead.
 func New(l *lexer.Lexer) *Parser {
 	p := &Parser{
 		l:              l,
@@ -113,7 +127,7 @@ func New(l *lexer.Lexer) *Parser {
 	return p
 }
 
-// Errors returns list of parsing errors
+// Errors returns parsing errors as formatted strings.
 func (p *Parser) Errors() []string {
 	messages := make([]string, 0, len(p.diagnostics))
 	for _, d := range p.diagnostics {
@@ -123,11 +137,13 @@ func (p *Parser) Errors() []string {
 }
 
 // Diagnostics returns structured lexical and syntax errors.
+// The returned slice is not a copy.
 func (p *Parser) Diagnostics() []object.Diagnostic {
 	return p.diagnostics
 }
 
-// ParseProgram parses the AST starting from the root node
+// ParseProgram parses tokens through EOF into a program AST.
+// It can return a partial AST alongside errors available through Diagnostics.
 func (p *Parser) ParseProgram() *ast.Program {
 	program := &ast.Program{}
 	program.Statements = []ast.Statement{}
@@ -145,6 +161,7 @@ func (p *Parser) ParseProgram() *ast.Program {
 	return program
 }
 
+// peekPrecedence returns the lookahead token's binding power, or LOWEST if it has none.
 func (p *Parser) peekPrecedence() Precedence {
 	if p, ok := precedences[p.peekToken.Type]; ok {
 		return p
@@ -153,6 +170,7 @@ func (p *Parser) peekPrecedence() Precedence {
 	return LOWEST
 }
 
+// curPrecedence returns the current token's binding power, or LOWEST if it has none.
 func (p *Parser) curPrecedence() Precedence {
 	if p, ok := precedences[p.curToken.Type]; ok {
 		return p
@@ -161,6 +179,9 @@ func (p *Parser) curPrecedence() Precedence {
 	return LOWEST
 }
 
+// report records only the first diagnostic at a position. An illegal token's
+// lexical error takes precedence over the supplied syntax message. EOF and
+// tokens marked incomplete produce incomplete diagnostics.
 func (p *Parser) report(at token.Token, message string) {
 	if p.reported[at.Position] {
 		return
@@ -176,6 +197,7 @@ func (p *Parser) report(at token.Token, message string) {
 	})
 }
 
+// describeToken names EOF and newlines for diagnostics and quotes other token literals.
 func describeToken(t token.Token) string {
 	switch t.Type {
 	case token.EOF:
@@ -186,15 +208,19 @@ func describeToken(t token.Token) string {
 	return fmt.Sprintf("%q", t.Literal)
 }
 
+// registerPrefix sets the handler for a token encountered at the start of an expression.
 func (p *Parser) registerPrefix(tokenType token.Type, fn prefixParseFn) {
 	p.prefixParseFns[tokenType] = fn
 }
 
+// registerInfix sets the handler for a token encountered after a left operand.
 func (p *Parser) registerInfix(tokenType token.Type, fn infixParseFn) {
 	p.infixParseFns[tokenType] = fn
 }
 
-// parseLine leaves the separator or block terminator in lookahead.
+// parseLine parses a statement or comment, skipping blank lines. It normally
+// leaves the separator or block terminator in lookahead. When the separator is
+// missing, it reports an error and skips to a newline, terminator, or EOF.
 func (p *Parser) parseLine(end token.Type) ast.Statement {
 	switch p.curToken.Type {
 	case token.NEWLINE:
@@ -216,6 +242,8 @@ func (p *Parser) parseLine(end token.Type) ast.Statement {
 	return stmt
 }
 
+// parseStatement dispatches on the current token and treats other input as an
+// expression statement. It reports catch and finally clauses without a try.
 func (p *Parser) parseStatement() ast.Statement {
 	switch p.curToken.Type {
 	case token.RETURN:
@@ -237,6 +265,8 @@ func (p *Parser) parseStatement() ast.Statement {
 	}
 }
 
+// parseDeleteStatement parses comma-separated delete targets, keeping only
+// identifiers and index expressions (including field selectors).
 func (p *Parser) parseDeleteStatement() ast.Statement {
 	stmt := &ast.DeleteStatement{Token: p.curToken}
 	for {
@@ -262,6 +292,9 @@ func (p *Parser) parseDeleteStatement() ast.Statement {
 	}
 }
 
+// parseTryStatement requires a catch or finally clause immediately after the
+// try block. Catch can bind an identifier in parentheses and precedes finally
+// when both clauses are present.
 func (p *Parser) parseTryStatement() ast.Statement {
 	stmt := &ast.TryStatement{Token: p.curToken}
 	if !p.expectPeek(token.LBRACE) {
@@ -306,10 +339,12 @@ func (p *Parser) parseTryStatement() ast.Statement {
 	return stmt
 }
 
+// parseComment preserves the current comment token and its text in the AST.
 func (p *Parser) parseComment() ast.Statement {
 	return &ast.Comment{Token: p.curToken, Value: p.curToken.Literal}
 }
 
+// parseExpressionStatement wraps an expression parsed at LOWEST precedence as a statement.
 func (p *Parser) parseExpressionStatement() *ast.ExpressionStatement {
 	stmt := &ast.ExpressionStatement{Token: p.curToken}
 	stmt.Expression = p.parseExpression(LOWEST)
@@ -317,6 +352,9 @@ func (p *Parser) parseExpressionStatement() *ast.ExpressionStatement {
 	return stmt
 }
 
+// parseExpression starts at the current token and folds in operators whose
+// binding power is strictly greater than precedence. It reports an error if
+// the current token has no prefix handler.
 func (p *Parser) parseExpression(precedence Precedence) ast.Expression {
 	prefix := p.prefixParseFns[p.curToken.Type]
 
@@ -343,6 +381,8 @@ func (p *Parser) parseExpression(precedence Precedence) ast.Expression {
 	return leftExp
 }
 
+// parseGroupedExpression parses the contents of parentheses at LOWEST
+// precedence and returns the inner expression without a separate grouping node.
 func (p *Parser) parseGroupedExpression() ast.Expression {
 	p.nextToken()
 
@@ -355,6 +395,8 @@ func (p *Parser) parseGroupedExpression() ast.Expression {
 	return exp
 }
 
+// parseIfExpression requires a parenthesized condition and a braced body. An
+// immediately following else may contain a block or a nested if wrapped in a block.
 func (p *Parser) parseIfExpression() ast.Expression {
 	expression := &ast.IfExpression{Token: p.curToken}
 
@@ -404,6 +446,8 @@ func (p *Parser) parseIfExpression() ast.Expression {
 	return expression
 }
 
+// parseFunctionLiteral parses parameters and a braced body. An enclosing
+// finally scope does not restrict returns within the function or its defaults.
 func (p *Parser) parseFunctionLiteral() ast.Expression {
 	// Returns in a nested function (including its defaults) do not exit the enclosing block.
 	wasInFinally := p.inFinally
@@ -430,10 +474,12 @@ func (p *Parser) parseFunctionLiteral() ast.Expression {
 	return lit
 }
 
+// parseStringLiteral uses the string value supplied by the lexer without further decoding.
 func (p *Parser) parseStringLiteral() ast.Expression {
 	return &ast.StringLiteral{Token: p.curToken, Value: p.curToken.Literal}
 }
 
+// parseArrayLiteral parses a bracketed expression list, allowing spread elements.
 func (p *Parser) parseArrayLiteral() ast.Expression {
 	array := &ast.ArrayLiteral{Token: p.curToken}
 	array.Elements = p.parseExpressionList(token.RBRACKET)
@@ -441,6 +487,8 @@ func (p *Parser) parseArrayLiteral() ast.Expression {
 	return array
 }
 
+// parseHashLiteral preserves the source order of key-value pairs and spread
+// entries. A spread entry has no key, and a trailing comma is allowed.
 func (p *Parser) parseHashLiteral() ast.Expression {
 	hash := &ast.HashLiteral{Token: p.curToken, Pairs: []ast.HashEntry{}}
 
@@ -475,6 +523,8 @@ func (p *Parser) parseHashLiteral() ast.Expression {
 	return hash
 }
 
+// parseSelectorExpression lowers a dotted identifier to an index expression
+// with a string key, so a field selector can also serve as an indexed target.
 func (p *Parser) parseSelectorExpression(exp ast.Expression) ast.Expression {
 	dot := p.curToken
 	if !p.expectPeek(token.IDENT) {
@@ -484,6 +534,8 @@ func (p *Parser) parseSelectorExpression(exp ast.Expression) ast.Expression {
 	return &ast.IndexExpression{Token: dot, Left: exp, Index: index}
 }
 
+// parseIndexExpression attaches a bracketed expression to the left operand as
+// its index and returns nil if the closing bracket is missing.
 func (p *Parser) parseIndexExpression(left ast.Expression) ast.Expression {
 	exp := &ast.IndexExpression{Token: p.curToken, Left: left}
 
@@ -498,6 +550,9 @@ func (p *Parser) parseIndexExpression(left ast.Expression) ast.Expression {
 	return exp
 }
 
+// parseExpressionList reads comma-separated elements after the current opener.
+// It accepts empty lists and trailing commas, and consumes end if present.
+// A missing end yields nil; a malformed element may leave a nil list entry.
 func (p *Parser) parseExpressionList(end token.Type) []ast.Expression {
 	list := []ast.Expression{}
 
@@ -526,6 +581,8 @@ func (p *Parser) parseExpressionList(end token.Type) []ast.Expression {
 	return list
 }
 
+// parseListElement recognizes a leading ellipsis as spread syntax; otherwise
+// it parses a full expression.
 func (p *Parser) parseListElement() ast.Expression {
 	if p.curTokenIs(token.ELLIPSIS) {
 		return p.parseSpreadExpression()
@@ -533,6 +590,8 @@ func (p *Parser) parseListElement() ast.Expression {
 	return p.parseExpression(LOWEST)
 }
 
+// parseSpreadExpression parses the full operand after an ellipsis and returns
+// nil if parsing the operand yields no expression.
 func (p *Parser) parseSpreadExpression() ast.Expression {
 	spread := &ast.SpreadExpression{Token: p.curToken}
 	p.nextToken()
@@ -543,6 +602,9 @@ func (p *Parser) parseSpreadExpression() ast.Expression {
 	return spread
 }
 
+// parseAssignmentExpression accepts only identifiers and index expressions on
+// the left. Parsing the right side at LOWEST makes chained assignments associate
+// from right to left.
 func (p *Parser) parseAssignmentExpression(exp ast.Expression) ast.Expression {
 	switch exp.(type) {
 	case *ast.Identifier, *ast.IndexExpression:
@@ -561,6 +623,10 @@ func (p *Parser) parseAssignmentExpression(exp ast.Expression) ast.Expression {
 	return ae
 }
 
+// parseFunctionParameters parses a parenthesized list of names with optional
+// defaults, a final rest parameter, and an optional trailing comma. It reports
+// required parameters after defaults and rejects defaults on rest parameters.
+// It can recover at a comma or closing parenthesis to continue parsing the function.
 func (p *Parser) parseFunctionParameters() []ast.Parameter {
 	parameters := []ast.Parameter{}
 	if p.peekTokenIs(token.RPAREN) {
@@ -626,6 +692,9 @@ func (p *Parser) parseFunctionParameters() []ast.Parameter {
 	return parameters
 }
 
+// parseBlockStatement reads statements after the current opening brace and
+// stops with the closing brace or EOF as the current token. At EOF it reports
+// the missing brace and returns the partial block.
 func (p *Parser) parseBlockStatement() *ast.BlockStatement {
 	block := &ast.BlockStatement{Token: p.curToken}
 	block.Statements = []ast.Statement{}
@@ -648,6 +717,8 @@ func (p *Parser) parseBlockStatement() *ast.BlockStatement {
 	return block
 }
 
+// parseCallExpression uses the left operand as the callee and parses its
+// parenthesized arguments, allowing spread arguments.
 func (p *Parser) parseCallExpression(function ast.Expression) ast.Expression {
 	exp := &ast.CallExpression{Token: p.curToken, Function: function}
 	exp.Arguments = p.parseExpressionList(token.RPAREN)
@@ -655,14 +726,18 @@ func (p *Parser) parseCallExpression(function ast.Expression) ast.Expression {
 	return exp
 }
 
+// parseBoolean derives the literal value from the current token type.
 func (p *Parser) parseBoolean() ast.Expression {
 	return &ast.Boolean{Token: p.curToken, Value: p.curTokenIs(token.TRUE)}
 }
 
+// parseNull builds a null literal at the current token's source position.
 func (p *Parser) parseNull() ast.Expression {
 	return &ast.Null{Token: p.curToken}
 }
 
+// parsePrefixExpression parses a unary operand at PREFIX precedence, so calls,
+// indexing, and field selection bind more tightly than the unary operator.
 func (p *Parser) parsePrefixExpression() ast.Expression {
 	expression := &ast.PrefixExpression{
 		Token:    p.curToken,
@@ -676,6 +751,8 @@ func (p *Parser) parsePrefixExpression() ast.Expression {
 	return expression
 }
 
+// parseInfixExpression parses the right operand at the current operator's
+// precedence so binary operators at the same level associate from left to right.
 func (p *Parser) parseInfixExpression(left ast.Expression) ast.Expression {
 	expression := &ast.InfixExpression{
 		Token:    p.curToken,
@@ -692,10 +769,13 @@ func (p *Parser) parseInfixExpression(left ast.Expression) ast.Expression {
 	return expression
 }
 
+// parseIdentifier preserves the current token's spelling as the identifier name.
 func (p *Parser) parseIdentifier() ast.Expression {
 	return &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
 }
 
+// parseIntegerLiteral converts the token to a signed 64-bit integer with
+// base inference and reports invalid or out-of-range values.
 func (p *Parser) parseIntegerLiteral() ast.Expression {
 	lit := &ast.IntegerLiteral{Token: p.curToken}
 	value, err := strconv.ParseInt(p.curToken.Literal, 0, 64)
@@ -711,6 +791,8 @@ func (p *Parser) parseIntegerLiteral() ast.Expression {
 	return lit
 }
 
+// parseFloatLiteral converts the token to a 64-bit floating-point value and
+// reports conversion errors or infinity.
 func (p *Parser) parseFloatLiteral() ast.Expression {
 	lit := &ast.FloatLiteral{Token: p.curToken}
 	value, err := strconv.ParseFloat(p.curToken.Literal, 64)
@@ -722,6 +804,8 @@ func (p *Parser) parseFloatLiteral() ast.Expression {
 	return lit
 }
 
+// parseReturnStatement parses a required return value even when the enclosing
+// finally scope makes the return itself a syntax error.
 func (p *Parser) parseReturnStatement() *ast.ReturnStatement {
 	if p.inFinally {
 		p.report(p.curToken, "return is not allowed inside a finally block")
@@ -735,14 +819,18 @@ func (p *Parser) parseReturnStatement() *ast.ReturnStatement {
 	return stmt
 }
 
+// curTokenIs tests the current token's type without advancing the parser.
 func (p *Parser) curTokenIs(t token.Type) bool {
 	return p.curToken.Type == t
 }
 
+// peekTokenIs tests the lookahead token's type without advancing the parser.
 func (p *Parser) peekTokenIs(t token.Type) bool {
 	return p.peekToken.Type == t
 }
 
+// expectPeek advances past the current token when the lookahead matches t.
+// Otherwise it reports an error and leaves both tokens unchanged.
 func (p *Parser) expectPeek(t token.Type) bool {
 	if p.peekTokenIs(t) {
 		p.nextToken()
@@ -755,6 +843,8 @@ func (p *Parser) expectPeek(t token.Type) bool {
 	return false
 }
 
+// peekError reports an expected token type against the actual lookahead
+// without consuming it.
 func (p *Parser) peekError(t token.Type) {
 	expected := fmt.Sprintf("%q", t)
 	if t == token.IDENT {
@@ -763,6 +853,8 @@ func (p *Parser) peekError(t token.Type) {
 	p.report(p.peekToken, fmt.Sprintf("expected %s, got %s", expected, describeToken(p.peekToken)))
 }
 
+// nextToken promotes lookahead to the current token and reads a replacement.
+// It reports a lexical error if the promoted token is illegal.
 func (p *Parser) nextToken() {
 	p.curToken = p.peekToken
 	if p.curToken.Type == token.ILLEGAL {

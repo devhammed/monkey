@@ -132,6 +132,8 @@ func init() {
 	}
 }
 
+// compileRegex compiles a Go regexp or returns a raised error naming the
+// Monkey builtin whose pattern was invalid.
 func compileRegex(name, source string) (*regexp.Regexp, *object.Error) {
 	pattern, err := regexp.Compile(source)
 	if err != nil {
@@ -140,6 +142,8 @@ func compileRegex(name, source string) (*regexp.Regexp, *object.Error) {
 	return pattern, nil
 }
 
+// regexCaptures turns byte offset pairs into a Monkey array. The first
+// element is the whole match, and unmatched groups are null.
 func regexCaptures(text string, match []int) *object.Array {
 	captures := make([]object.Object, len(match)/2)
 	for i := range captures {

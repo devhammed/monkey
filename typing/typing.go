@@ -20,6 +20,7 @@ func Check(name string, args []object.Object, checks ...CheckFunc) error {
 	return nil
 }
 
+// argumentWord selects the singular or plural noun for a count diagnostic.
 func argumentWord(n int) string {
 	if n == 1 {
 		return "argument"

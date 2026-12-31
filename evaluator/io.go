@@ -1,7 +1,6 @@
 package evaluator
 
 import (
-	"fmt"
 	"io"
 	"monkey/object"
 	"monkey/typing"
@@ -337,45 +336,4 @@ func init() {
 			return NULL
 		},
 	}
-}
-
-func checkContainerCycles(values ...object.Object) error {
-	visiting := make(map[object.Object]bool)
-	var visit func(object.Object) error
-	visit = func(value object.Object) error {
-		switch value.(type) {
-		case *object.Array, *object.Hash:
-		default:
-			return nil
-		}
-		if active, seen := visiting[value]; seen {
-			if active {
-				return fmt.Errorf("cyclic reference in %s", value.Type())
-			}
-			return nil
-		}
-		visiting[value] = true
-		switch value := value.(type) {
-		case *object.Array:
-			for _, item := range value.Elements {
-				if err := visit(item); err != nil {
-					return err
-				}
-			}
-		case *object.Hash:
-			for _, pair := range value.Pairs {
-				if err := visit(pair.Value); err != nil {
-					return err
-				}
-			}
-		}
-		visiting[value] = false
-		return nil
-	}
-	for _, value := range values {
-		if err := visit(value); err != nil {
-			return err
-		}
-	}
-	return nil
 }

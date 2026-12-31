@@ -12,12 +12,19 @@ import (
 // Lexer scans Monkey source code and tracks token positions.
 // Create a Lexer with [New] or [NewSource].
 type Lexer struct {
-	input        string
-	position     int
+	// input is the source text, indexed by byte while scanning.
+	input string
+	// position is the current byte offset, equal to len(input) at EOF.
+	position int
+	// readPosition is the offset read by the next advance; it is past len(input) at EOF.
 	readPosition int
-	ch           byte
-	location     token.Position
-	canEndLine   bool
+	// ch is the current byte, or zero at EOF. An embedded NUL is distinguished by position.
+	ch byte
+	// location is the source name and one-based line and column at the current position.
+	location token.Position
+	// canEndLine records whether the next line break can terminate a statement.
+	// A comment leaves this state unchanged.
+	canEndLine bool
 }
 
 // New returns a lexer for input with no source name.
@@ -34,12 +41,15 @@ func NewSource(input, file string) *Lexer {
 	return l
 }
 
+// newToken builds a token from the current byte without advancing or setting its position.
 func (l *Lexer) newToken(tokenType token.Type) token.Token {
 	return token.Token{Type: tokenType, Literal: string(l.ch)}
 }
 
 // NextToken returns the next token with its starting position. A line break
 // after a token that can end a statement is returned as [token.NEWLINE].
+// A CRLF pair counts as one line break, and a comment does not affect whether
+// that break is emitted.
 func (l *Lexer) NextToken() (tok token.Token) {
 	for {
 		switch l.ch {
@@ -61,6 +71,9 @@ func (l *Lexer) NextToken() (tok token.Token) {
 	}
 }
 
+// readToken scans one token from the current position after NextToken handles
+// whitespace. It records the token's starting position and updates newline
+// eligibility. Lexical errors are returned as [token.ILLEGAL] tokens.
 func (l *Lexer) readToken() (tok token.Token) {
 	start := l.location
 	defer func() {
@@ -186,6 +199,8 @@ func (l *Lexer) readToken() (tok token.Token) {
 	return tok
 }
 
+// readLine returns the text after the current comment marker, leaving the
+// cursor on the line break or at EOF.
 func (l *Lexer) readLine() string {
 	position := l.position + 1
 
@@ -200,6 +215,9 @@ func (l *Lexer) readLine() string {
 	return l.input[position:l.position]
 }
 
+// readString decodes escapes after the opening quote and returns the decoded
+// text and an error message, empty on success. It stops on the matching quote
+// or at EOF; an unterminated string takes precedence over an unsupported escape.
 func (l *Lexer) readString() (string, string) {
 	ch := l.ch
 	var b bytes.Buffer
@@ -251,6 +269,9 @@ func (l *Lexer) readString() (string, string) {
 	return b.String(), message
 }
 
+// readNumber scans a digit-led literal and leaves the cursor after it. A dot
+// is consumed only if followed by a digit. An exponent marker and its optional
+// sign are kept even without exponent digits so the parser can report the error.
 func (l *Lexer) readNumber() string {
 	position := l.position
 	end := position
@@ -284,10 +305,13 @@ func (l *Lexer) readNumber() string {
 	return l.input[position:end]
 }
 
+// isDigitAt reports whether ch is an ASCII decimal digit without moving the cursor.
 func (l *Lexer) isDigitAt(ch byte) bool {
 	return '0' <= ch && ch <= '9'
 }
 
+// readIdentifier scans an ASCII identifier, including any digits after the
+// first character, and leaves the cursor on the first byte outside the name or at EOF.
 func (l *Lexer) readIdentifier() string {
 	position := l.position
 
@@ -298,6 +322,8 @@ func (l *Lexer) readIdentifier() string {
 	return l.input[position:l.position]
 }
 
+// readChar advances by one byte, counting UTF-8 rune starts as columns and
+// CRLF as one line break. Calls after reaching EOF leave the cursor unchanged.
 func (l *Lexer) readChar() {
 	if l.readPosition > len(l.input) {
 		return
@@ -326,6 +352,7 @@ func (l *Lexer) readChar() {
 	}
 }
 
+// peekChar returns the next byte without advancing, or zero if none remains.
 func (l *Lexer) peekChar() byte {
 	if l.readPosition >= len(l.input) {
 		return 0
@@ -334,10 +361,13 @@ func (l *Lexer) peekChar() byte {
 	return l.input[l.readPosition]
 }
 
+// isDigit reports whether the current byte is an ASCII decimal digit.
 func (l *Lexer) isDigit() bool {
 	return '0' <= l.ch && l.ch <= '9'
 }
 
+// isLetter reports whether the current byte can start an identifier: an ASCII
+// letter or underscore.
 func (l *Lexer) isLetter() bool {
 	return 'a' <= l.ch && l.ch <= 'z' || 'A' <= l.ch && l.ch <= 'Z' || l.ch == '_'
 }

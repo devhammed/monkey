@@ -10,7 +10,9 @@ import (
 )
 
 const (
-	sortAscending  = "asc"
+	// sortAscending is the string value of ASC and the default ordering.
+	sortAscending = "asc"
+	// sortDescending is the string value of DESC, which reverses the default ordering.
 	sortDescending = "desc"
 )
 
@@ -453,11 +455,14 @@ func init() {
 	}
 }
 
+// arrayCallbackInput copies the element slice before iteration so callback
+// mutations cannot change which original elements are visited.
 func arrayCallbackInput(value object.Object) []object.Object {
-	// A callback can remove elements and clear slots in the original array.
 	return slices.Clone(value.(*object.Array).Elements)
 }
 
+// arrayIndex returns the first index that matches according to Monkey's
+// equality rules, or -1 if the array has no match.
 func arrayIndex(arr *object.Array, value object.Object) int {
 	for i, element := range arr.Elements {
 		if evalInfixExpression("==", element, value) == TRUE {

@@ -8,12 +8,21 @@ import (
 
 // Environment stores named bindings, an optional enclosing scope, and a module cache.
 type Environment struct {
-	store    map[string]Object
-	exports  map[string]bool
-	modules  map[string]Object
-	source   map[string]Object
+	// store holds bindings owned by this scope, excluding source defaults.
+	store map[string]Object
+	// exports tracks uppercase names assigned in this scope for Exports.
+	exports map[string]bool
+	// modules is the cache shared across lexical scopes and module environments.
+	// A present nil entry marks a module that is still loading.
+	modules map[string]Object
+	// source holds the defaults shared by one source's lexical scopes, used
+	// only when no lexical binding is found.
+	source map[string]Object
+	// catching names the binding kept local to a catch scope. A nil pointer
+	// means assignments stay local rather than being forwarded to outer.
 	catching *string
-	outer    *Environment
+	// outer is the enclosing lexical scope, or nil for a root environment.
+	outer *Environment
 }
 
 // NewEnvironment creates an empty root environment with its own module cache.

@@ -93,11 +93,16 @@ func init() {
 	}
 }
 
+// jsonWriter prepares Monkey values for encoding/json.
 type jsonWriter struct {
+	// maxDepth limits how many arrays or objects may be nested.
 	maxDepth int64
-	active   map[object.Object]bool
+	// active tracks containers on the current recursion path to detect cycles.
+	active map[object.Object]bool
 }
 
+// convert builds a Go value suitable for JSON marshaling. The depth is the
+// number of enclosing containers, and hash keys use their displayed text.
 func (w jsonWriter) convert(value object.Object, depth int64) (any, error) {
 	switch value.(type) {
 	case *object.Array, *object.Hash:
@@ -147,8 +152,11 @@ func (w jsonWriter) convert(value object.Object, depth int64) (any, error) {
 	}
 }
 
+// defaultJSONDepth is the nesting limit when the caller supplies no depth.
 const defaultJSONDepth int64 = 512
 
+// jsonDepth selects the default or validates the positive depth argument.
+// The caller has already checked the argument count and types.
 func jsonDepth(args []object.Object) (int64, error) {
 	if len(args) == 1 {
 		return defaultJSONDepth, nil
@@ -160,12 +168,18 @@ func jsonDepth(args []object.Object) (int64, error) {
 	return depth, nil
 }
 
+// jsonReader converts JSON tokens to Monkey values and locates payload errors.
 type jsonReader struct {
-	source   string
-	decoder  *json.Decoder
+	// source is the original JSON text used to turn byte offsets into locations.
+	source string
+	// decoder supplies successive tokens and the current byte offset.
+	decoder *json.Decoder
+	// maxDepth limits how many arrays or objects may be nested.
 	maxDepth int64
 }
 
+// readValue consumes one JSON value from the decoder, including any nested
+// elements. The depth is the number of enclosing containers.
 func (r jsonReader) readValue(depth int64) (object.Object, error) {
 	tok, err := r.decoder.Token()
 	if err != nil {
@@ -231,6 +245,8 @@ func (r jsonReader) readValue(depth int64) (object.Object, error) {
 	return nil, r.errorAt(r.decoder.InputOffset(), fmt.Sprintf("unexpected JSON token %v", tok))
 }
 
+// errorAt builds a raised decoding error with a one-based JSON line and
+// column from a payload byte offset. The Monkey call-site position is separate.
 func (r jsonReader) errorAt(offset int64, message string) *object.Error {
 	line, column := 1, 1
 	for i, ch := range r.source[:min(max(offset, 0), int64(len(r.source)))] {

@@ -16,7 +16,8 @@ type HashKey struct {
 
 // Hashable is implemented by objects that can serve as Monkey hash keys.
 type Hashable interface {
-	// HashKey returns the key used to store or look up the object in a Hash.
+	// HashKey returns the key used to store or look up the object in a Hash,
+	// or an error if the key cannot be computed.
 	HashKey() (HashKey, error)
 }
 

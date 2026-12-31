@@ -1,3 +1,4 @@
+// Command monkey runs a Monkey script or starts an interactive session.
 package main
 
 import (
@@ -6,7 +7,8 @@ import (
 	"os"
 )
 
-// Run the script file interpreter if a path is passed else REPL
+// main runs the script named by the first argument, or starts the REPL when
+// no arguments are supplied.
 func main() {
 	if len(os.Args) > 1 {
 		script.Start()

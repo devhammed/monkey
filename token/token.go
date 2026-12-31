@@ -161,6 +161,8 @@ type Token struct {
 	Incomplete bool
 }
 
+// keywords maps exact reserved spellings to their token types. Other spellings
+// are classified as identifiers by LookupIdent.
 var keywords = map[string]Type{
 	"fn":      FUNCTION,
 	"true":    TRUE,

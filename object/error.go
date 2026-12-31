@@ -46,9 +46,13 @@ type Error struct {
 	// Additional holds any other diagnostics, in display order.
 	Additional []Diagnostic
 	// Trace holds recorded call frames, in display order.
-	Trace    []CallFrame
+	Trace []CallFrame
+	// unraised distinguishes an ordinary error value from a raised error
+	// that interrupts evaluation. The zero value denotes a raised error.
 	unraised bool
-	origin   *Error
+	// origin points to the original error when this is a copy, so changes to
+	// raised state or diagnostic context do not change its identity.
+	origin *Error
 }
 
 // NewErrorValue constructs an unraised error with the given message and kind.
@@ -71,6 +75,7 @@ func (e *Error) Same(other *Error) bool {
 	return e.identity() == other.identity()
 }
 
+// identity returns the original error, or e itself if it has no origin.
 func (e *Error) identity() *Error {
 	if e != nil && e.origin != nil {
 		return e.origin
@@ -78,6 +83,8 @@ func (e *Error) identity() *Error {
 	return e
 }
 
+// copy makes a shallow copy without changing the error's identity.
+// The copy shares the diagnostic and trace slices until replaced.
 func (e *Error) copy() *Error {
 	copied := *e
 	copied.origin = e.identity()
@@ -203,6 +210,8 @@ func (e *Error) Property(name string) Object {
 	}
 }
 
+// errorDetail builds a fresh hash for a diagnostic or call frame, combining
+// its string fields with file, line, and column from position.
 func errorDetail(position token.Position, fields map[string]string) *Hash {
 	pairs := make(map[HashKey]HashPair, len(fields)+3)
 	put := func(name string, value Object) {

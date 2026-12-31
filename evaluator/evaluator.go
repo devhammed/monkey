@@ -1,7 +1,10 @@
+// Package evaluator executes Monkey programs and provides their builtin values and functions.
 package evaluator
 
 import (
+	"cmp"
 	"fmt"
+	"math"
 	"monkey/ast"
 	"monkey/lexer"
 	"monkey/object"
@@ -54,6 +57,27 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 	return result
 }
 
+// moduleCacheKey uses the resolved path when possible so symlink aliases share
+// a module cache entry. The caller supplies an absolute path.
+func moduleCacheKey(abs string) string {
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
+	}
+	return abs
+}
+
+// cacheModuleResult replaces the in-progress marker with the module's
+// exports or the error raised during evaluation.
+func cacheModuleResult(env *object.Environment, key string, result object.Object) object.Object {
+	if !isRaisedError(result) {
+		result = env.Exports()
+	}
+	env.CacheModule(key, result)
+	return result
+}
+
+// evalNode dispatches on the AST node type. Eval wraps it to add source
+// locations to any raised errors without a location of their own.
 func evalNode(node ast.Node, env *object.Environment) object.Object {
 	switch node := node.(type) {
 	// Statements
@@ -245,6 +269,8 @@ func evalNode(node ast.Node, env *object.Environment) object.Object {
 	return nil
 }
 
+// evalDeleteTarget removes a local binding or mutates an indexed container.
+// It returns null on success or propagates an error or return from the target.
 func evalDeleteTarget(target ast.Expression, env *object.Environment) object.Object {
 	switch target := target.(type) {
 	case *ast.Identifier:
@@ -290,10 +316,13 @@ func evalDeleteTarget(target ast.Expression, env *object.Environment) object.Obj
 	return NULL
 }
 
+// newError creates a raised runtime error with a formatted message and no
+// source position. The evaluator fills in the position when it propagates.
 func newError(format string, a ...any) *object.Error {
 	return &object.Error{Diagnostic: object.Diagnostic{Kind: object.RuntimeError, Message: fmt.Sprintf(format, a...)}}
 }
 
+// nativeBoolToBooleanObject returns the shared Monkey value for a Go boolean.
 func nativeBoolToBooleanObject(input bool) *object.Boolean {
 	if input {
 		return TRUE
@@ -302,16 +331,22 @@ func nativeBoolToBooleanObject(input bool) *object.Boolean {
 	return FALSE
 }
 
+// isRaisedError reports whether obj must propagate as an error. An unraised
+// error value, such as one returned by error(...), does not propagate.
 func isRaisedError(obj object.Object) bool {
 	_, ok := object.AsRaisedError(obj)
 	return ok
 }
 
+// isAbrupt reports whether an ordinary evaluation sequence must stop because
+// a return or raised error needs to propagate.
 func isAbrupt(obj object.Object) bool {
 	_, returning := obj.(*object.ReturnValue)
 	return returning || isRaisedError(obj)
 }
 
+// evalTryStatement runs catch on a raised error and finally on every outcome.
+// An abrupt result from finally takes precedence over the earlier result.
 func evalTryStatement(stmt *ast.TryStatement, env *object.Environment) object.Object {
 	result := Eval(stmt.Body, env)
 	if error, ok := object.AsRaisedError(result); ok && stmt.Catch != nil {
@@ -330,6 +365,7 @@ func evalTryStatement(stmt *ast.TryStatement, env *object.Environment) object.Ob
 	return result
 }
 
+// isTruthy treats only null and false as false in Monkey conditionals.
 func isTruthy(obj object.Object) bool {
 	switch value := obj.(type) {
 	case *object.Null:
@@ -341,6 +377,8 @@ func isTruthy(obj object.Object) bool {
 	}
 }
 
+// callTargetName extracts a diagnostic name from identifiers and dot
+// selectors. It returns an empty name for calls without a named target.
 func callTargetName(expr ast.Expression) string {
 	switch expr := expr.(type) {
 	case *ast.Identifier:
@@ -356,6 +394,8 @@ func callTargetName(expr ast.Expression) string {
 	return ""
 }
 
+// applyFunction gives a Monkey function a new scope enclosed by its closure.
+// Builtins use the caller's scope. Raised errors get call-site information.
 func applyFunction(fn object.Object, args []object.Object, env *object.Environment, frame object.CallFrame) (result object.Object) {
 	if frame.Name == "" {
 		frame.Name = "anonymous"
@@ -422,6 +462,8 @@ func applyFunction(fn object.Object, args []object.Object, env *object.Environme
 	}
 }
 
+// evalIndexExpression looks up a container item or error property, checking
+// which index types the receiver supports.
 func evalIndexExpression(left, index object.Object) object.Object {
 	switch {
 	case left.Type() == object.ERROR_OBJ:
@@ -446,6 +488,8 @@ func evalIndexExpression(left, index object.Object) object.Object {
 	}
 }
 
+// evalHashLiteral evaluates entries and spreads in source order. Later
+// entries replace earlier ones with the same hash key.
 func evalHashLiteral(
 	node *ast.HashLiteral,
 	env *object.Environment,
@@ -494,6 +538,8 @@ func evalHashLiteral(
 	return &object.Hash{Pairs: pairs}
 }
 
+// evalArrayIndexExpression returns the zero-based array element, or null
+// when the integer index is out of bounds.
 func evalArrayIndexExpression(array, index object.Object) object.Object {
 	arrayObject := array.(*object.Array)
 	idx := index.(*object.Integer).Value
@@ -504,6 +550,8 @@ func evalArrayIndexExpression(array, index object.Object) object.Object {
 	return arrayObject.Elements[idx]
 }
 
+// evalHashIndexExpression returns null for a missing key and raises an
+// error when the index cannot be hashed.
 func evalHashIndexExpression(hash, index object.Object) object.Object {
 	hashObject := hash.(*object.Hash)
 	key, ok := index.(object.Hashable)
@@ -524,6 +572,8 @@ func evalHashIndexExpression(hash, index object.Object) object.Object {
 	return pair.Value
 }
 
+// evalStringIndexExpression converts the selected byte to a one-rune
+// string. It returns an empty string for out-of-bounds indices.
 func evalStringIndexExpression(str, index object.Object) object.Object {
 	stringObject := str.(*object.String)
 	idx := index.(*object.Integer).Value
@@ -534,6 +584,68 @@ func evalStringIndexExpression(str, index object.Object) object.Object {
 	return &object.String{Value: string(stringObject.Value[idx])}
 }
 
+// sliceBounds reads the start and optional exclusive end from args[1:] after type
+// validation. Negative indices count from length; bounds are clamped to
+// [0, length], and a reversed range becomes empty at its start.
+func sliceBounds(length int, args []object.Object) (start, end int) {
+	bound := func(index int64) int {
+		if index < 0 {
+			index += int64(length)
+		}
+		return int(min(max(index, 0), int64(length)))
+	}
+	start, end = bound(args[1].(*object.Integer).Value), length
+	if len(args) == 3 {
+		end = max(start, bound(args[2].(*object.Integer).Value))
+	}
+	return start, end
+}
+
+// checkContainerCycles rejects recursive arrays and hash values before
+// inspection. Reusing a container along separate paths is not a cycle.
+func checkContainerCycles(values ...object.Object) error {
+	visiting := make(map[object.Object]bool)
+	var visit func(object.Object) error
+	visit = func(value object.Object) error {
+		switch value.(type) {
+		case *object.Array, *object.Hash:
+		default:
+			return nil
+		}
+		if active, seen := visiting[value]; seen {
+			if active {
+				return fmt.Errorf("cyclic reference in %s", value.Type())
+			}
+			return nil
+		}
+		visiting[value] = true
+		switch value := value.(type) {
+		case *object.Array:
+			for _, item := range value.Elements {
+				if err := visit(item); err != nil {
+					return err
+				}
+			}
+		case *object.Hash:
+			for _, pair := range value.Pairs {
+				if err := visit(pair.Value); err != nil {
+					return err
+				}
+			}
+		}
+		visiting[value] = false
+		return nil
+	}
+	for _, value := range values {
+		if err := visit(value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// evalExpressions evaluates arguments or array elements left to right and
+// expands array spreads. An abrupt result is returned as the only item.
 func evalExpressions(
 	exps []ast.Expression,
 	env *object.Environment,
@@ -565,6 +677,7 @@ func evalExpressions(
 	return result
 }
 
+// evalIdentifier resolves a name or raises an undefined-identifier error.
 func evalIdentifier(
 	node *ast.Identifier,
 	env *object.Environment,
@@ -575,6 +688,8 @@ func evalIdentifier(
 	return newError("identifier not found: %s", node.Value)
 }
 
+// lookupBinding resolves user bindings and source defaults before falling
+// back to the builtin registry.
 func lookupBinding(env *object.Environment, name string) (object.Object, bool) {
 	if value, ok := env.Get(name); ok {
 		return value, true
@@ -583,6 +698,8 @@ func lookupBinding(env *object.Environment, name string) (object.Object, bool) {
 	return value, ok
 }
 
+// evalIfExpression evaluates only the selected branch and returns null
+// when the condition is false and there is no else branch.
 func evalIfExpression(ie *ast.IfExpression, env *object.Environment) object.Object {
 	condition := Eval(ie.Condition, env)
 
@@ -599,6 +716,7 @@ func evalIfExpression(ie *ast.IfExpression, env *object.Environment) object.Obje
 	return NULL
 }
 
+// evalPrefixExpression dispatches a prefix operator on an evaluated operand.
 func evalPrefixExpression(operator string, right object.Object) object.Object {
 	switch operator {
 	case "!":
@@ -610,6 +728,8 @@ func evalPrefixExpression(operator string, right object.Object) object.Object {
 	}
 }
 
+// evalInfixExpression dispatches on the operand types. For nonnumeric,
+// nonstring pairs, equality uses identity, including the identity of errors.
 func evalInfixExpression(
 	operator string,
 	left, right object.Object,
@@ -639,14 +759,18 @@ func evalInfixExpression(
 	}
 }
 
+// isCallable reports whether the value is a Monkey function or builtin.
 func isCallable(value object.Object) bool {
 	return value.Type() == object.FUNCTION_OBJ || value.Type() == object.BUILTIN_OBJ
 }
 
+// isNumeric reports whether the value is a Monkey integer or float.
 func isNumeric(value object.Object) bool {
 	return value.Type() == object.INTEGER_OBJ || value.Type() == object.FLOAT_OBJ
 }
 
+// numericValue converts a Monkey integer or float to float64. Large
+// integers can lose precision; other object types produce an error.
 func numericValue(value object.Object) (float64, error) {
 	switch value := value.(type) {
 	case *object.Integer:
@@ -658,6 +782,45 @@ func numericValue(value object.Object) (float64, error) {
 	}
 }
 
+// isFiniteMathFloat reports whether v is neither NaN nor an infinity.
+func isFiniteMathFloat(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+// compareMathNumbers orders finite Monkey numbers without rounding integers
+// to float64. It returns -1, 0, or 1 and requires numeric operands.
+func compareMathNumbers(a, b object.Object) int {
+	if ai, ok := a.(*object.Integer); ok {
+		if bi, ok := b.(*object.Integer); ok {
+			return cmp.Compare(ai.Value, bi.Value)
+		}
+		return compareMathIntFloat(ai.Value, b.(*object.Float).Value)
+	}
+	if bi, ok := b.(*object.Integer); ok {
+		return -compareMathIntFloat(bi.Value, a.(*object.Float).Value)
+	}
+	return cmp.Compare(a.(*object.Float).Value, b.(*object.Float).Value)
+}
+
+// compareMathIntFloat compares i with a finite float f without rounding i,
+// returning -1, 0, or 1 according to their order.
+func compareMathIntFloat(i int64, f float64) int {
+	// Compare with the truncated float first, without rounding the integer.
+	if f < -0x1p63 {
+		return 1
+	}
+	if f >= 0x1p63 {
+		return -1
+	}
+	truncated := int64(f)
+	if order := cmp.Compare(i, truncated); order != 0 {
+		return order
+	}
+	return cmp.Compare(float64(truncated), f)
+}
+
+// evalNumericInfixExpression applies arithmetic or comparison to numbers.
+// Integer arithmetic stays integral except when division has a remainder.
 func evalNumericInfixExpression(operator string, left, right object.Object) object.Object {
 	leftVal, err := numericValue(left)
 	if err != nil {
@@ -709,6 +872,8 @@ func evalNumericInfixExpression(operator string, left, right object.Object) obje
 	}
 }
 
+// evalStringInfixExpression implements concatenation and the supported
+// comparisons between two strings.
 func evalStringInfixExpression(
 	operator string,
 	left, right object.Object,
@@ -729,10 +894,13 @@ func evalStringInfixExpression(
 	}
 }
 
+// evalBangOperatorExpression returns the logical negation of Monkey truthiness.
 func evalBangOperatorExpression(right object.Object) object.Object {
 	return nativeBoolToBooleanObject(!isTruthy(right))
 }
 
+// evalMinusPrefixOperatorExpression negates an integer or float while
+// preserving its Monkey type, or raises an error for another type.
 func evalMinusPrefixOperatorExpression(right object.Object) object.Object {
 	if right.Type() == object.FLOAT_OBJ {
 		return &object.Float{Value: -right.(*object.Float).Value}
@@ -744,6 +912,8 @@ func evalMinusPrefixOperatorExpression(right object.Object) object.Object {
 	return newError("unknown operator: -%s", right.Type())
 }
 
+// evalProgram runs top-level statements in order, unwrapping explicit
+// returns and stopping at the first raised error.
 func evalProgram(program *ast.Program, env *object.Environment) object.Object {
 	var result object.Object
 
@@ -761,6 +931,8 @@ func evalProgram(program *ast.Program, env *object.Environment) object.Object {
 	return result
 }
 
+// evalBlockStatement returns the last non-nil statement result, or null
+// for an empty block. It propagates returns and raised errors as-is.
 func evalBlockStatement(block *ast.BlockStatement, env *object.Environment) object.Object {
 	var result object.Object = NULL
 	for _, statement := range block.Statements {
