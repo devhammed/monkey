@@ -90,8 +90,10 @@ func init() {
 				return &object.Integer{Value: int64(len(arg.Elements))}
 			case *object.String:
 				return &object.Integer{Value: int64(len(arg.Value))}
+			case *object.Hash:
+				return &object.Integer{Value: int64(len(arg.Pairs))}
 			default:
-				return newError("len: expected an ARRAY or a STRING, got %s",
+				return newError("len: expected an ARRAY, a HASH, or a STRING, got %s",
 					args[0].Type())
 			}
 		},

@@ -32,14 +32,24 @@ var (
 
 func init() {
 	builtins["E"] = E
+
 	builtins["PI"] = PI
+
 	builtins["PHI"] = PHI
+
 	builtins["SQRT2"] = SQRT2
+
 	builtins["SQRTE"] = SQRTE
+
 	builtins["SQRTPI"] = SQRTPI
+
 	builtins["SQRTPHI"] = SQRTPHI
+
 	builtins["LN2"] = LN2
+
 	builtins["LOG2E"] = LOG2E
+
 	builtins["LN10"] = LN10
+
 	builtins["LOG10E"] = LOG10E
 }

@@ -393,7 +393,10 @@ func TestBuiltinFunctions(t *testing.T) {
 		{`len("")`, 0},
 		{`len("four")`, 4},
 		{`len("hello world")`, 11},
-		{`len(1)`, "len: expected an ARRAY or a STRING, got INTEGER"},
+		{`len({})`, 0},
+		{`len({"a": 1, "b": null})`, 2},
+		{`len({"a": 1, "a": 2})`, 1},
+		{`len(1)`, "len: expected an ARRAY, a HASH, or a STRING, got INTEGER"},
 		{`len("one", "two")`, "len: expected exactly 1 argument (2 given)"},
 	}
 
