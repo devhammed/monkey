@@ -87,7 +87,6 @@ func evalNode(node ast.Node, env *object.Environment) object.Object {
 		return Eval(node.Expression, env)
 	case *ast.BlockStatement:
 		return evalBlockStatement(node, env)
-
 	case *ast.TryStatement:
 		return evalTryStatement(node, env)
 	case *ast.DeleteStatement:
