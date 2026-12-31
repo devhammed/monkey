@@ -2,28 +2,29 @@
 
 validate_port = fn(port) {
     if (port < 1) {
-        throw error("port must be positive", "ValidationError");
+        throw error("port must be positive", "ValidationError")
     }
-    return port;
-};
+    return port
+}
 
 load_port = fn() {
     try {
-        return validate_port(0);
+        return validate_port(0)
     } catch (err) {
         if (err.kind == "ValidationError") {
-            print("Invalid port; rethrowing.");
+            print("Invalid port; rethrowing.")
         }
-        throw err;
+
+        throw err
     }
-};
+}
 
 if (ARGV[1] == "--uncaught") {
-    load_port();
+    load_port()
 } else {
     try {
-        load_port();
+        load_port()
     } catch (err) {
-        print(err);
+        print(err)
     }
 }

@@ -7,6 +7,8 @@ import (
 	"testing"
 )
 
+// TestEvalIntegerExpression checks integer literals, negation, and arithmetic
+// with mixed operators and parentheses.
 func TestEvalIntegerExpression(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -35,6 +37,8 @@ func TestEvalIntegerExpression(t *testing.T) {
 	}
 }
 
+// TestEvalFractionalIntegerDivision checks that dividing two integers with a
+// non-integral quotient produces a float without truncating the result.
 func TestEvalFractionalIntegerDivision(t *testing.T) {
 	evaluated := testEval("10 / 4")
 
@@ -48,6 +52,8 @@ func TestEvalFractionalIntegerDivision(t *testing.T) {
 	}
 }
 
+// TestEvalBooleanExpression checks boolean literals, integer comparisons, and
+// boolean equality and inequality.
 func TestEvalBooleanExpression(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -80,6 +86,7 @@ func TestEvalBooleanExpression(t *testing.T) {
 	}
 }
 
+// TestBangOperator checks negation and double negation for booleans and a truthy integer.
 func TestBangOperator(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -99,6 +106,8 @@ func TestBangOperator(t *testing.T) {
 	}
 }
 
+// TestIfElseExpressions checks branch selection, integer truthiness, and the
+// null result of a false condition with no else branch.
 func TestIfElseExpressions(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -125,21 +134,23 @@ func TestIfElseExpressions(t *testing.T) {
 	}
 }
 
+// TestReturnStatements checks that return evaluates its operand, exits nested
+// conditionals, and skips later statements.
 func TestReturnStatements(t *testing.T) {
 	tests := []struct {
 		input    string
 		expected int64
 	}{
-		{"return 10;", 10},
-		{"return 10; 9;", 10},
-		{"return 2 * 5; 9;", 10},
-		{"9; return 2 * 5; 9;", 10},
+		{"return 10", 10},
+		{"return 10\n9", 10},
+		{"return 2 * 5\n9", 10},
+		{"9\nreturn 2 * 5\n9", 10},
 		{`
 		if (10 > 1) {
 			if (10 > 1) {
-				return 10;
+				return 10
 			}
-			return 1;
+			return 1
 		}`, 10},
 	}
 
@@ -150,17 +161,19 @@ func TestReturnStatements(t *testing.T) {
 	}
 }
 
+// TestErrorHandling checks that evaluation stops with the expected error for
+// invalid operators, missing identifiers, and unusable hash keys.
 func TestErrorHandling(t *testing.T) {
 	tests := []struct {
 		input           string
 		expectedMessage string
 	}{
 		{
-			"5 + true;",
+			"5 + true",
 			"type mismatch: INTEGER + BOOLEAN",
 		},
 		{
-			"5 + true; 5;",
+			"5 + true\n5",
 			"type mismatch: INTEGER + BOOLEAN",
 		},
 		{
@@ -168,23 +181,23 @@ func TestErrorHandling(t *testing.T) {
 			"unknown operator: -BOOLEAN",
 		},
 		{
-			"true + false;",
+			"true + false",
 			"unknown operator: BOOLEAN + BOOLEAN",
 		},
 		{
-			"5; true + false; 5",
+			"5\ntrue + false\n5",
 			"unknown operator: BOOLEAN + BOOLEAN",
 		},
 		{
-			"if (10 > 1) { true + false; }",
+			"if (10 > 1) { true + false }",
 			"unknown operator: BOOLEAN + BOOLEAN",
 		},
 		{
 			`if (10 > 1) {
 if (10 > 1) {
-return true + false;
+return true + false
 }
-return 1;
+return 1
 }
 `,
 			"unknown operator: BOOLEAN + BOOLEAN",
@@ -198,7 +211,7 @@ return 1;
 			"unknown operator: STRING - STRING",
 		},
 		{
-			`{"name": "Monkey"}[fn(x) { x }];`,
+			`{"name": "Monkey"}[fn(x) { x }]`,
 			"unusable as hash key: FUNCTION",
 		},
 	}
@@ -217,16 +230,34 @@ return 1;
 	}
 }
 
+// TestFunctionParameterDefaults checks that omitted arguments get fresh defaults
+// that can use earlier parameters and captured variables.
 func TestFunctionParameterDefaults(t *testing.T) {
 	for _, tc := range []struct{ name, source, want string }{
-		{"omitted and explicit", `f = fn(str, depth = 512) { [str, depth] }; [f("x"), f("x", 64), f("x", null)]`, "[[x, 512], [x, 64], [x, null]]"},
-		{"earlier parameters and closure", `base = 2; f = fn(x = base, y = x * 3, z = y + x) { z }; [f(), f(4)]`, "[8, 16]"},
-		{"evaluated per call and only when omitted", `count = [0]; next = fn() { count[0] = count[0] + 1; count[0] }; f = fn(x = next()) { x }; [f(), f(99), f(), count[0]]`, "[1, 99, 2, 2]"},
-		{"mutable defaults are fresh", `f = fn(items = []) { array_push(items, 1); len(items) }; [f(), f()]`, "[1, 1]"},
-		{"arguments contains only supplied values", `f = fn(x, y = 512) { [y, len(arguments)] }; [f(0), f(0, 32, 99)]`, "[[512, 1], [32, 3]]"},
-		{"wrapper around builtin", `decode = fn(str, depth = 512) { json_decode(str, depth) }; decode("[42]")[0]`, "42"},
+		{"omitted and explicit", `f = fn(str, depth = 512) { [str, depth] }
+		[f("x"), f("x", 64), f("x", null)]`, "[[x, 512], [x, 64], [x, null]]"},
+		{"earlier parameters and closure", `base = 2
+		f = fn(x = base, y = x * 3, z = y + x) { z }
+		[f(), f(4)]`, "[8, 16]"},
+		{"evaluated per call and only when omitted", `count = [0]
+		next = fn() {
+		    count[0] = count[0] + 1
+		    count[0]
+		}
+		f = fn(x = next()) { x }
+		[f(), f(99), f(), count[0]]`, "[1, 99, 2, 2]"},
+		{"mutable defaults are fresh", `f = fn(items = []) {
+		    array_push(items, 1)
+		    len(items)
+		}
+		[f(), f()]`, "[1, 1]"},
+		{"arguments contains only supplied values", `f = fn(x, y = 512) { [y, len(arguments)] }
+		[f(0), f(0, 32, 99)]`, "[[512, 1], [32, 3]]"},
+		{"wrapper around builtin", `decode = fn(str, depth = 512) { json_decode(str, depth) }
+		decode("[42]")[0]`, "42"},
 		{"callback", `array_map([2], fn(x, i, factor = 3) { x * factor })`, "[6]"},
-		{"missing required parameter", `f = fn(x, y = 512) { y }; try { f() } catch (err) { err.message }`, "f: expected at least 1 argument (0 given)"},
+		{"missing required parameter", `f = fn(x, y = 512) { y }
+		try { f() } catch (err) { err.message }`, "f: expected at least 1 argument (0 given)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := Run(tc.source, "test.monkey", "", true, object.NewEnvironment())
@@ -237,8 +268,10 @@ func TestFunctionParameterDefaults(t *testing.T) {
 	}
 }
 
+// TestFunctionDefaultErrorPreservesLocation checks that a catchable error in a
+// default expression reports both its origin and the function call site.
 func TestFunctionDefaultErrorPreservesLocation(t *testing.T) {
-	const source = "f = fn(str,\n  depth = missing\n) { depth };\ntry { f(\"input\"); } catch (err) { err }"
+	const source = "f = fn(str,\n  depth = missing,\n) { depth }\ntry { f(\"input\") } catch (err) { err }"
 	result := Run(source, "test.monkey", "", true, object.NewEnvironment())
 	failure, ok := result.(*object.Error)
 	if !ok {
@@ -253,8 +286,10 @@ func TestFunctionDefaultErrorPreservesLocation(t *testing.T) {
 	}
 }
 
+// TestFunctionObject checks that evaluating a function literal retains its
+// parameter and body in the resulting function object.
 func TestFunctionObject(t *testing.T) {
-	input := "fn(x) { x + 2; };"
+	input := "fn(x) { x + 2 }"
 	evaluated := testEval(input)
 	fn, ok := evaluated.(*object.Function)
 
@@ -278,17 +313,19 @@ func TestFunctionObject(t *testing.T) {
 	}
 }
 
+// TestFunctionApplication checks argument evaluation and explicit and implicit
+// return values in named and anonymous calls.
 func TestFunctionApplication(t *testing.T) {
 	tests := []struct {
 		input    string
 		expected int64
 	}{
-		{"identity = fn(x) { x; }; identity(5);", 5},
-		{"identity = fn(x) { return x; }; identity(5);", 5},
-		{"double = fn(x) { x * 2; }; double(5);", 10},
-		{"add = fn(x, y) { x + y; }; add(5, 5);", 10},
-		{"add = fn(x, y) { x + y; }; add(5 + 5, add(5, 5));", 20},
-		{"fn(x) { x; }(5)", 5},
+		{"identity = fn(x) { x }\nidentity(5)", 5},
+		{"identity = fn(x) { return x }\nidentity(5)", 5},
+		{"double = fn(x) { x * 2 }\ndouble(5)", 10},
+		{"add = fn(x, y) { x + y }\nadd(5, 5)", 10},
+		{"add = fn(x, y) { x + y }\nadd(5 + 5, add(5, 5))", 20},
+		{"fn(x) { x }(5)", 5},
 	}
 
 	for _, tt := range tests {
@@ -296,17 +333,21 @@ func TestFunctionApplication(t *testing.T) {
 	}
 }
 
+// TestClosures checks that a returned function can still use a parameter from
+// its enclosing call.
 func TestClosures(t *testing.T) {
 	input := `
 newAdder = fn(x) {
-fn(y) { x + y };
-};
-addTwo = newAdder(2);
-addTwo(2);`
+fn(y) { x + y }
+}
+addTwo = newAdder(2)
+addTwo(2)`
 
 	testIntegerObject(t, testEval(input), 4)
 }
 
+// TestStringLiteral checks that a quoted literal evaluates to a string object
+// containing the text without the quotes.
 func TestStringLiteral(t *testing.T) {
 	input := `"Hello World!"`
 	evaluated := testEval(input)
@@ -321,6 +362,7 @@ func TestStringLiteral(t *testing.T) {
 	}
 }
 
+// TestStringConcatenation checks that chained addition joins strings in order.
 func TestStringConcatenation(t *testing.T) {
 	input := `"Hello" + " " + "World!"`
 	evaluated := testEval(input)
@@ -335,6 +377,8 @@ func TestStringConcatenation(t *testing.T) {
 	}
 }
 
+// TestBuiltinFunctions checks string lengths and the errors len raises for an
+// unsupported argument type or an incorrect argument count.
 func TestBuiltinFunctions(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -370,6 +414,8 @@ func TestBuiltinFunctions(t *testing.T) {
 	}
 }
 
+// TestArrayLiterals checks that array element expressions are evaluated and
+// their results stored in order.
 func TestArrayLiterals(t *testing.T) {
 	input := "[1, 2 * 2, 3 + 3]"
 	evaluated := testEval(input)
@@ -389,6 +435,8 @@ func TestArrayLiterals(t *testing.T) {
 	testIntegerObject(t, result.Elements[2], 6)
 }
 
+// TestArrayIndexExpressions checks literal and computed indices and the null
+// result of negative or out-of-range indices.
 func TestArrayIndexExpressions(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -407,23 +455,23 @@ func TestArrayIndexExpressions(t *testing.T) {
 			3,
 		},
 		{
-			"i = 0; [1][i];",
+			"i = 0\n[1][i]",
 			1,
 		},
 		{
-			"[1, 2, 3][1 + 1];",
+			"[1, 2, 3][1 + 1]",
 			3,
 		},
 		{
-			"myArray = [1, 2, 3]; myArray[2];",
+			"myArray = [1, 2, 3]\nmyArray[2]",
 			3,
 		},
 		{
-			"myArray = [1, 2, 3]; myArray[0] + myArray[1] + myArray[2];",
+			"myArray = [1, 2, 3]\nmyArray[0] + myArray[1] + myArray[2]",
 			6,
 		},
 		{
-			"myArray = [1, 2, 3]; i = myArray[0]; myArray[i]",
+			"myArray = [1, 2, 3]\ni = myArray[0]\nmyArray[i]",
 			2,
 		},
 		{
@@ -448,15 +496,17 @@ func TestArrayIndexExpressions(t *testing.T) {
 	}
 }
 
+// TestHashLiterals checks that key and value expressions are evaluated in a
+// hash literal containing string, integer, and boolean keys.
 func TestHashLiterals(t *testing.T) {
-	input := `two = "two";
+	input := `two = "two"
 {
 "one": 10 - 9,
 two: 1 + 1,
 "thr" + "ee": 6 / 2,
 4: 4,
 true: 5,
-false: 6
+false: 6,
 }`
 	evaluated := testEval(input)
 	result, ok := evaluated.(*object.Hash)
@@ -489,6 +539,8 @@ false: 6
 	}
 }
 
+// TestHashIndexExpressions checks lookups with string, integer, and boolean
+// keys and the null result of missing keys.
 func TestHashIndexExpressions(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -503,7 +555,8 @@ func TestHashIndexExpressions(t *testing.T) {
 			nil,
 		},
 		{
-			`key = "foo"; {"foo": 5}[key]`,
+			`key = "foo"
+			{"foo": 5}[key]`,
 			5,
 		},
 		{

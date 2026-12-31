@@ -10,6 +10,8 @@ import (
 	"testing"
 )
 
+// TestEveryBuiltinRaisesCatchableArgumentErrors checks that an invalid call to
+// each builtin raises a catchable error naming the builtin.
 func TestEveryBuiltinRaisesCatchableArgumentErrors(t *testing.T) {
 	for name := range builtins {
 		t.Run(name, func(t *testing.T) {
@@ -25,6 +27,8 @@ func TestEveryBuiltinRaisesCatchableArgumentErrors(t *testing.T) {
 	}
 }
 
+// TestBuiltinRuntimeFailuresAreCatchable covers failures from I/O, module loading,
+// JSON operations, cyclic values, invalid range steps, and callbacks.
 func TestBuiltinRuntimeFailuresAreCatchable(t *testing.T) {
 	missing := fmt.Sprintf("%q", filepath.Join(t.TempDir(), "missing.monkey"))
 	for _, tc := range []struct {
@@ -43,8 +47,10 @@ func TestBuiltinRuntimeFailuresAreCatchable(t *testing.T) {
 		{"host print failure", "", `print("test")`, "print: simulated I/O failure"},
 		{"bad JSON", "", `json_decode("{broken")`, "json_decode:"},
 		{"unsupported JSON value", "", `json_encode(TARGET)`, "unsupported object type RESOURCE"},
-		{"cyclic JSON", `a = [null]; h = {"items": a}; a[0] = h;`, `json_encode(a)`, "json_encode: cyclic reference"},
-		{"cyclic print", `a = [null]; a[0] = a;`, `print(a)`, "print: cyclic reference"},
+		{"cyclic JSON", `a = [null]
+		h = {"items": a}
+		a[0] = h`, `json_encode(a)`, "json_encode: cyclic reference"},
+		{"cyclic print", "a = [null]\na[0] = a", `print(a)`, "print: cyclic reference"},
 		{"zero range step", "", "range(0, 10, 0)", "step must be positive"},
 		{"array callback builtin failure", "", "array_each([1], len)", "len: expected exactly"},
 	} {
@@ -59,6 +65,8 @@ func TestBuiltinRuntimeFailuresAreCatchable(t *testing.T) {
 	}
 }
 
+// TestJSONDecodeReportsPayloadAndCallSiteLocations checks that decoding errors
+// identify both the position in the JSON payload and the Monkey call site.
 func TestJSONDecodeReportsPayloadAndCallSiteLocations(t *testing.T) {
 	for _, tc := range []struct {
 		name, payload, message string
@@ -81,6 +89,8 @@ func TestJSONDecodeReportsPayloadAndCallSiteLocations(t *testing.T) {
 	}
 }
 
+// TestJSONDecodeDepth checks the default and explicit JSON nesting limits and
+// rejects invalid depth arguments.
 func TestJSONDecodeDepth(t *testing.T) {
 	for _, tc := range []struct {
 		name, payload, args, message string
@@ -110,6 +120,8 @@ func TestJSONDecodeDepth(t *testing.T) {
 	}
 }
 
+// TestJSONDecodePreservesNestedValuesAndIntegerPrecision round-trips nested JSON
+// containing the largest signed 64-bit integer.
 func TestJSONDecodePreservesNestedValuesAndIntegerPrecision(t *testing.T) {
 	const source = `json_encode(json_decode('{"items":[null,true,"hello",9223372036854775807,1.25],"empty":{}}'))`
 	const expected = `{"empty":{},"items":[null,true,"hello",9223372036854775807,1.25]}`
@@ -119,6 +131,8 @@ func TestJSONDecodePreservesNestedValuesAndIntegerPrecision(t *testing.T) {
 	}
 }
 
+// TestJSONEncodeDepth checks that the encoder enforces container nesting limits
+// and rejects invalid depth arguments.
 func TestJSONEncodeDepth(t *testing.T) {
 	for _, tc := range []struct {
 		name, call, want, message string
@@ -150,8 +164,10 @@ func TestJSONEncodeDepth(t *testing.T) {
 	}
 }
 
+// TestJSONAcceptsSharedNoncyclicValues checks that encoding the same array twice
+// in one value does not trigger cycle detection.
 func TestJSONAcceptsSharedNoncyclicValues(t *testing.T) {
-	result := Run(`a = [1]; json_encode([a, a])`, "test.monkey", "", true, object.NewEnvironment())
+	result := Run("a = [1]\njson_encode([a, a])", "test.monkey", "", true, object.NewEnvironment())
 	if result == nil || result.Inspect() != "[[1],[1]]" {
 		t.Fatalf("expected shared noncyclic values to encode normally, got %v", result)
 	}
@@ -168,7 +184,7 @@ func checkCaughtBuiltinError(t *testing.T, env *object.Environment, setup, call,
 	if _, raised := object.AsRaisedError(result); raised {
 		t.Fatalf("error escaped catch: %s", caught.Inspect())
 	}
-	want := token.Position{File: "builtins.monkey", Line: 3, Column: strings.IndexByte(call, '(') + 3}
+	want := token.Position{File: "builtins.monkey", Line: strings.Count(setup, "\n") + 3, Column: strings.IndexByte(call, '(') + 3}
 	if caught.Kind != object.RuntimeError || caught.Position != want || !strings.Contains(caught.Message, message) {
 		t.Fatalf("got %s; want %s: runtime error containing %q", caught.Inspect(), want, message)
 	}

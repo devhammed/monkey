@@ -8,6 +8,8 @@ import (
 	"testing"
 )
 
+// TestComments checks that hash-prefixed lines, including a shebang, become
+// comment statements whose text retains the characters after the hash.
 func TestComments(t *testing.T) {
 	tests := []struct {
 		input           string
@@ -38,14 +40,16 @@ func TestComments(t *testing.T) {
 	}
 }
 
+// TestReturnStatements checks the AST for return statements with integer,
+// boolean, and identifier operands.
 func TestReturnStatements(t *testing.T) {
 	tests := []struct {
 		input         string
 		expectedValue any
 	}{
-		{"return 5;", 5},
-		{"return true;", true},
-		{"return foobar;", "foobar"},
+		{"return 5", 5},
+		{"return true", true},
+		{"return foobar", "foobar"},
 	}
 
 	for _, tt := range tests {
@@ -78,8 +82,10 @@ func TestReturnStatements(t *testing.T) {
 	}
 }
 
+// TestIdentifierExpression checks that an identifier node retains its name
+// as both its value and token literal.
 func TestIdentifierExpression(t *testing.T) {
-	input := "foobar;"
+	input := "foobar"
 
 	l := lexer.New(input)
 	p := New(l)
@@ -115,8 +121,10 @@ func TestIdentifierExpression(t *testing.T) {
 	}
 }
 
+// TestIntegerLiteralExpression checks that an integer node retains its numeric
+// value and original token text.
 func TestIntegerLiteralExpression(t *testing.T) {
-	input := "5;"
+	input := "5"
 
 	l := lexer.New(input)
 	p := New(l)
@@ -152,18 +160,20 @@ func TestIntegerLiteralExpression(t *testing.T) {
 	}
 }
 
+// TestParsingPrefixExpressions checks the operator and operand nodes for
+// logical negation and unary minus.
 func TestParsingPrefixExpressions(t *testing.T) {
 	prefixTests := []struct {
 		input    string
 		operator string
 		value    any
 	}{
-		{"!5;", "!", 5},
-		{"-15;", "-", 15},
-		{"!foobar;", "!", "foobar"},
-		{"-foobar;", "-", "foobar"},
-		{"!true;", "!", true},
-		{"!false;", "!", false},
+		{"!5", "!", 5},
+		{"-15", "-", 15},
+		{"!foobar", "!", "foobar"},
+		{"-foobar", "-", "foobar"},
+		{"!true", "!", true},
+		{"!false", "!", false},
 	}
 
 	for _, tt := range prefixTests {
@@ -202,6 +212,8 @@ func TestParsingPrefixExpressions(t *testing.T) {
 	}
 }
 
+// TestParsingInfixExpressions checks the operator and operand nodes for
+// arithmetic, comparison, and equality expressions.
 func TestParsingInfixExpressions(t *testing.T) {
 	infixTests := []struct {
 		input      string
@@ -209,22 +221,22 @@ func TestParsingInfixExpressions(t *testing.T) {
 		operator   string
 		rightValue any
 	}{
-		{"5 + 5;", 5, "+", 5},
-		{"5 - 5;", 5, "-", 5},
-		{"5 * 5;", 5, "*", 5},
-		{"5 / 5;", 5, "/", 5},
-		{"5 > 5;", 5, ">", 5},
-		{"5 < 5;", 5, "<", 5},
-		{"5 == 5;", 5, "==", 5},
-		{"5 != 5;", 5, "!=", 5},
-		{"foobar + barfoo;", "foobar", "+", "barfoo"},
-		{"foobar - barfoo;", "foobar", "-", "barfoo"},
-		{"foobar * barfoo;", "foobar", "*", "barfoo"},
-		{"foobar / barfoo;", "foobar", "/", "barfoo"},
-		{"foobar > barfoo;", "foobar", ">", "barfoo"},
-		{"foobar < barfoo;", "foobar", "<", "barfoo"},
-		{"foobar == barfoo;", "foobar", "==", "barfoo"},
-		{"foobar != barfoo;", "foobar", "!=", "barfoo"},
+		{"5 + 5", 5, "+", 5},
+		{"5 - 5", 5, "-", 5},
+		{"5 * 5", 5, "*", 5},
+		{"5 / 5", 5, "/", 5},
+		{"5 > 5", 5, ">", 5},
+		{"5 < 5", 5, "<", 5},
+		{"5 == 5", 5, "==", 5},
+		{"5 != 5", 5, "!=", 5},
+		{"foobar + barfoo", "foobar", "+", "barfoo"},
+		{"foobar - barfoo", "foobar", "-", "barfoo"},
+		{"foobar * barfoo", "foobar", "*", "barfoo"},
+		{"foobar / barfoo", "foobar", "/", "barfoo"},
+		{"foobar > barfoo", "foobar", ">", "barfoo"},
+		{"foobar < barfoo", "foobar", "<", "barfoo"},
+		{"foobar == barfoo", "foobar", "==", "barfoo"},
+		{"foobar != barfoo", "foobar", "!=", "barfoo"},
 		{"true == true", true, "==", true},
 		{"true != false", true, "!=", false},
 		{"false == false", false, "==", false},
@@ -256,6 +268,8 @@ func TestParsingInfixExpressions(t *testing.T) {
 	}
 }
 
+// TestOperatorPrecedenceParsing checks expression grouping and associativity
+// through the printed AST, including calls and indexing.
 func TestOperatorPrecedenceParsing(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -294,8 +308,8 @@ func TestOperatorPrecedenceParsing(t *testing.T) {
 			"(((a + (b * c)) + (d / e)) - f)",
 		},
 		{
-			"3 + 4; -5 * 5",
-			"(3 + 4)((-5) * 5)",
+			"3 + 4\n-5 * 5",
+			"(3 + 4)\n((-5) * 5)",
 		},
 		{
 			"5 > 4 == 3 < 4",
@@ -386,13 +400,15 @@ func TestOperatorPrecedenceParsing(t *testing.T) {
 	}
 }
 
+// TestBooleanExpression checks that true and false produce boolean nodes with
+// the corresponding values.
 func TestBooleanExpression(t *testing.T) {
 	tests := []struct {
 		input           string
 		expectedBoolean bool
 	}{
-		{"true;", true},
-		{"false;", false},
+		{"true", true},
+		{"false", false},
 	}
 
 	for _, tt := range tests {
@@ -427,8 +443,9 @@ func TestBooleanExpression(t *testing.T) {
 	}
 }
 
+// TestNullExpression checks that null produces a null AST node.
 func TestNullExpression(t *testing.T) {
-	input := "null;"
+	input := "null"
 
 	l := lexer.New(input)
 	p := New(l)
@@ -453,6 +470,8 @@ func TestNullExpression(t *testing.T) {
 	}
 }
 
+// TestIfExpression checks the condition and consequence nodes of an if
+// expression and verifies that its alternative is absent.
 func TestIfExpression(t *testing.T) {
 	input := `if (x < y) { x }`
 
@@ -505,6 +524,8 @@ func TestIfExpression(t *testing.T) {
 	}
 }
 
+// TestIfElseExpression checks the condition and the contents of both branches
+// in an if-else expression.
 func TestIfElseExpression(t *testing.T) {
 	input := `if (x < y) { x } else { y }`
 
@@ -568,8 +589,10 @@ func TestIfElseExpression(t *testing.T) {
 	}
 }
 
+// TestFunctionLiteralParsing checks that a function literal keeps its two
+// parameter names and infix body expression in the AST.
 func TestFunctionLiteralParsing(t *testing.T) {
-	input := `fn(x, y) { x + y; }`
+	input := `fn(x, y) { x + y }`
 	l := lexer.New(input)
 	p := New(l)
 	program := p.ParseProgram()
@@ -618,14 +641,16 @@ func TestFunctionLiteralParsing(t *testing.T) {
 	testInfixExpression(t, bodyStmt.Expression, "x", "+", "y")
 }
 
+// TestFunctionParameterParsing checks parameter names and order in empty,
+// single-parameter, and multi-parameter lists.
 func TestFunctionParameterParsing(t *testing.T) {
 	tests := []struct {
 		input          string
 		expectedParams []string
 	}{
-		{input: "fn() {};", expectedParams: []string{}},
-		{input: "fn(x) {};", expectedParams: []string{"x"}},
-		{input: "fn(x, y, z) {};", expectedParams: []string{"x", "y", "z"}},
+		{input: "fn() {}", expectedParams: []string{}},
+		{input: "fn(x) {}", expectedParams: []string{"x"}},
+		{input: "fn(x, y, z) {}", expectedParams: []string{"x", "y", "z"}},
 	}
 
 	for _, tt := range tests {
@@ -649,8 +674,32 @@ func TestFunctionParameterParsing(t *testing.T) {
 	}
 }
 
+// TestReturnInFinallyRejectsReturnsWithinTheSameFunction checks the cleanup block's scope.
+func TestReturnInFinallyRejectsReturnsWithinTheSameFunction(t *testing.T) {
+	for _, tc := range []struct{ source, position string }{
+		{"try {} finally {\n  return 1\n}", "cleanup.monkey:2:3"},
+		{"try {} finally {\n  if (true) { return 1 }\n}", "cleanup.monkey:2:15"},
+		{"try {} finally {\n  try {} catch { return 1 }\n}", "cleanup.monkey:2:18"},
+		{"try {} finally {\n  fn() { return 1 }\n  return 2\n}", "cleanup.monkey:3:3"},
+		{"try {} finally {\n  fn() { try {} finally { return 1 } }\n}", "cleanup.monkey:2:27"},
+	} {
+		p := New(lexer.NewSource(tc.source, "cleanup.monkey"))
+		p.ParseProgram()
+		want := tc.position + ": SyntaxError: return is not allowed inside a finally block"
+		if got := p.Errors(); len(got) != 1 || got[0] != want {
+			t.Errorf("parsing %q gave %v; expected %s", tc.source, got, want)
+		}
+	}
+
+	p := New(lexer.New("fn() { try {} finally {}\nreturn 1 }"))
+	p.ParseProgram()
+	checkParserErrors(t, p)
+}
+
+// TestFunctionParameterDefaultsParsing checks that required parameters have
+// no default node and that default expressions appear in the AST and signature.
 func TestFunctionParameterDefaultsParsing(t *testing.T) {
-	p := New(lexer.New(`fn(str, depth = 512, limit = depth + 1) { limit; }`))
+	p := New(lexer.New(`fn(str, depth = 512, limit = depth + 1) { limit }`))
 	program := p.ParseProgram()
 	checkParserErrors(t, p)
 	fn := program.Statements[0].(*ast.ExpressionStatement).Expression.(*ast.FunctionLiteral)
@@ -664,6 +713,8 @@ func TestFunctionParameterDefaultsParsing(t *testing.T) {
 	}
 }
 
+// TestInvalidFunctionParameterDefaults checks diagnostics for a missing default
+// expression and a required parameter following an optional one.
 func TestInvalidFunctionParameterDefaults(t *testing.T) {
 	for _, tc := range []struct{ source, want string }{
 		{`fn(x = 1, y) {}`, `test.monkey:1:11: SyntaxError: required parameter "y" cannot follow a parameter with a default`},
@@ -677,8 +728,10 @@ func TestInvalidFunctionParameterDefaults(t *testing.T) {
 	}
 }
 
+// TestCallExpressionParsing checks the callee and the order and structure of
+// literal and infix arguments.
 func TestCallExpressionParsing(t *testing.T) {
-	input := "add(1, 2 * 3, 4 + 5);"
+	input := "add(1, 2 * 3, 4 + 5)"
 	l := lexer.New(input)
 	p := New(l)
 	program := p.ParseProgram()
@@ -717,8 +770,10 @@ func TestCallExpressionParsing(t *testing.T) {
 	testInfixExpression(t, exp.Arguments[2], 4, "+", 5)
 }
 
+// TestStringLiteralExpression checks that a quoted string produces a string
+// literal node whose value excludes the delimiters.
 func TestStringLiteralExpression(t *testing.T) {
-	input := `"hello world";`
+	input := `"hello world"`
 	l := lexer.New(input)
 	p := New(l)
 	program := p.ParseProgram()
@@ -737,6 +792,8 @@ func TestStringLiteralExpression(t *testing.T) {
 	}
 }
 
+// TestParsingArrayLiterals checks that literal and infix elements appear in
+// source order in the array AST node.
 func TestParsingArrayLiterals(t *testing.T) {
 	input := "[1, 2 * 2, 3 + 3]"
 	l := lexer.New(input)
@@ -761,6 +818,8 @@ func TestParsingArrayLiterals(t *testing.T) {
 	testInfixExpression(t, array.Elements[2], 3, "+", 3)
 }
 
+// TestParsingIndexExpressions checks that an index node retains the target
+// identifier and the infix subscript expression.
 func TestParsingIndexExpressions(t *testing.T) {
 	input := "myArray[1 + 1]"
 	l := lexer.New(input)
@@ -785,6 +844,8 @@ func TestParsingIndexExpressions(t *testing.T) {
 	}
 }
 
+// TestParsingHashLiteralsStringKeys checks that each string key is paired with
+// the expected integer literal in the hash AST node.
 func TestParsingHashLiteralsStringKeys(t *testing.T) {
 	input := `{"one": 1, "two": 2, "three": 3}`
 	l := lexer.New(input)
@@ -823,6 +884,8 @@ func TestParsingHashLiteralsStringKeys(t *testing.T) {
 	}
 }
 
+// TestParsingEmptyHashLiteral checks that empty braces produce a hash node
+// with no key-value pairs.
 func TestParsingEmptyHashLiteral(t *testing.T) {
 	input := "{}"
 	l := lexer.New(input)
@@ -843,6 +906,8 @@ func TestParsingEmptyHashLiteral(t *testing.T) {
 	}
 }
 
+// TestParsingHashLiteralsWithExpressions checks that each string key retains
+// its corresponding infix value expression in the AST.
 func TestParsingHashLiteralsWithExpressions(t *testing.T) {
 	input := `{"one": 0 + 1, "two": 10 - 8, "three": 15 / 5}`
 	l := lexer.New(input)

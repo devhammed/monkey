@@ -1,3 +1,4 @@
+// Package ast defines the nodes of a Monkey abstract syntax tree.
 package ast
 
 import (
@@ -6,31 +7,35 @@ import (
 	"strings"
 )
 
-// Node interface represents a single node
+// Node is the common interface for abstract syntax tree nodes.
 type Node interface {
+	// TokenLiteral returns the literal of the token associated with the node.
 	TokenLiteral() string
+	// Position returns the source position associated with the node.
 	Position() token.Position
+	// String returns a representation for debugging, not necessarily valid source.
 	String() string
 }
 
-// Statement interface represents a statement
+// Statement is a node that can appear in a program or block's statement list.
 type Statement interface {
 	Node
 	statementNode()
 }
 
-// Expression interface represents an expression
+// Expression is a node that represents an expression.
 type Expression interface {
 	Node
 	expressionNode()
 }
 
-// Program struct represents a source code
+// Program is the root of a parsed source unit.
 type Program struct {
+	// Statements holds the top-level statements in source order.
 	Statements []Statement
 }
 
-// TokenLiteral returns the first statement literal token
+// TokenLiteral returns the first statement's token literal, or an empty string if there are no statements.
 func (p *Program) TokenLiteral() string {
 	if len(p.Statements) > 0 {
 		return p.Statements[0].TokenLiteral()
@@ -39,6 +44,7 @@ func (p *Program) TokenLiteral() string {
 	return ""
 }
 
+// Position returns the first statement's position, or the zero position if there are no statements.
 func (p *Program) Position() token.Position {
 	if len(p.Statements) > 0 {
 		return p.Statements[0].Position()
@@ -46,72 +52,93 @@ func (p *Program) Position() token.Position {
 	return token.Position{}
 }
 
+// String joins the statements' debug representations with newlines.
 func (p *Program) String() string {
 	var out bytes.Buffer
 
-	for _, s := range p.Statements {
+	for i, s := range p.Statements {
+		if i > 0 {
+			out.WriteByte('\n')
+		}
 		out.WriteString(s.String())
 	}
 
 	return out.String()
 }
 
+// Identifier represents a name in the source.
 type Identifier struct {
-	Token token.Token // the token.IDENT token
+	// Token is the identifier token.
+	Token token.Token
+	// Value is the identifier's name.
 	Value string
 }
 
 func (i *Identifier) expressionNode() {}
 
+// TokenLiteral returns the identifier token's literal.
 func (i *Identifier) TokenLiteral() string {
 	return i.Token.Literal
 }
 
+// Position returns the identifier token's position.
 func (i *Identifier) Position() token.Position { return i.Token.Position }
 
+// String returns the identifier's name.
 func (i *Identifier) String() string {
 	return i.Value
 }
 
+// ReturnStatement represents a return from a function.
 type ReturnStatement struct {
-	Token       token.Token
+	// Token is the return keyword token.
+	Token token.Token
+	// ReturnValue is the expression whose value is returned.
 	ReturnValue Expression
 }
 
 func (rs *ReturnStatement) statementNode() {}
 
+// TokenLiteral returns the return keyword token's literal.
 func (rs *ReturnStatement) TokenLiteral() string {
 	return rs.Token.Literal
 }
 
+// Position returns the return keyword's position.
 func (rs *ReturnStatement) Position() token.Position { return rs.Token.Position }
 
+// String formats the return statement with its value, if present,.
 func (rs *ReturnStatement) String() string {
 	var out bytes.Buffer
-	out.WriteString(rs.TokenLiteral() + " ")
+	out.WriteString(rs.TokenLiteral())
+	out.WriteByte(' ')
 
 	if rs.ReturnValue != nil {
 		out.WriteString(rs.ReturnValue.String())
 	}
 
-	out.WriteString(";")
-
 	return out.String()
 }
 
+// ExpressionStatement wraps an expression used as a statement.
 type ExpressionStatement struct {
-	Token      token.Token // the first token of the expression
+	// Token is the first token of the expression.
+	Token token.Token
+	// Expression is the expression used as a statement.
 	Expression Expression
 }
 
 func (es *ExpressionStatement) statementNode() {}
 
+// TokenLiteral returns the first token's literal.
 func (es *ExpressionStatement) TokenLiteral() string {
 	return es.Token.Literal
 }
 
+// Position returns the first token's position.
 func (es *ExpressionStatement) Position() token.Position { return es.Token.Position }
 
+// String returns the expression's debug representation, or an empty string if it is nil.
 func (es *ExpressionStatement) String() string {
 	if es.Expression != nil {
 		return es.Expression.String()
@@ -120,54 +147,73 @@ func (es *ExpressionStatement) String() string {
 	return ""
 }
 
+// IntegerLiteral represents an integer literal.
 type IntegerLiteral struct {
+	// Token is the integer literal token.
 	Token token.Token
+	// Value is the parsed integer.
 	Value int64
 }
 
+// FloatLiteral represents a floating-point literal.
 type FloatLiteral struct {
+	// Token is the floating-point literal token.
 	Token token.Token
+	// Value is the parsed floating-point number.
 	Value float64
 }
 
 func (fl *FloatLiteral) expressionNode() {}
 
+// TokenLiteral returns the floating-point token's literal.
 func (fl *FloatLiteral) TokenLiteral() string {
 	return fl.Token.Literal
 }
 
+// Position returns the floating-point token's position.
 func (fl *FloatLiteral) Position() token.Position { return fl.Token.Position }
 
+// String returns the token's spelling rather than formatting the parsed value.
 func (fl *FloatLiteral) String() string {
 	return fl.Token.Literal
 }
 
 func (il *IntegerLiteral) expressionNode() {}
 
+// TokenLiteral returns the integer token's literal.
 func (il *IntegerLiteral) TokenLiteral() string {
 	return il.Token.Literal
 }
 
+// Position returns the integer token's position.
 func (il *IntegerLiteral) Position() token.Position { return il.Token.Position }
 
+// String returns the token's spelling rather than formatting the parsed value.
 func (il *IntegerLiteral) String() string {
 	return il.Token.Literal
 }
 
+// PrefixExpression represents a unary operator before its operand, such as !x.
 type PrefixExpression struct {
-	Token    token.Token // The prefix token, e.g. !
+	// Token is the prefix operator token.
+	Token token.Token
+	// Operator is the operator's spelling.
 	Operator string
-	Right    Expression
+	// Right is the operand following the operator.
+	Right Expression
 }
 
 func (pe *PrefixExpression) expressionNode() {}
 
+// TokenLiteral returns the operator token's literal.
 func (pe *PrefixExpression) TokenLiteral() string {
 	return pe.Token.Literal
 }
 
+// Position returns the prefix operator's position.
 func (pe *PrefixExpression) Position() token.Position { return pe.Token.Position }
 
+// String formats the operator and its operand inside parentheses.
 func (pe *PrefixExpression) String() string {
 	var out bytes.Buffer
 
@@ -179,81 +225,111 @@ func (pe *PrefixExpression) String() string {
 	return out.String()
 }
 
+// InfixExpression represents a binary operator between two operands.
 type InfixExpression struct {
-	Token    token.Token // The operator token, e.g. +
-	Left     Expression
+	// Token is the infix operator token.
+	Token token.Token
+	// Left is the operand before the operator.
+	Left Expression
+	// Operator is the operator's spelling.
 	Operator string
-	Right    Expression
+	// Right is the operand after the operator.
+	Right Expression
 }
 
 func (oe *InfixExpression) expressionNode() {}
 
+// TokenLiteral returns the operator token's literal.
 func (oe *InfixExpression) TokenLiteral() string {
 	return oe.Token.Literal
 }
 
+// Position returns the infix operator's position.
 func (oe *InfixExpression) Position() token.Position { return oe.Token.Position }
 
+// String formats the operands and their operator inside parentheses.
 func (oe *InfixExpression) String() string {
 	var out bytes.Buffer
 
 	out.WriteString("(")
 	out.WriteString(oe.Left.String())
-	out.WriteString(" " + oe.Operator + " ")
+	out.WriteByte(' ')
+	out.WriteString(oe.Operator)
+	out.WriteByte(' ')
 	out.WriteString(oe.Right.String())
 	out.WriteString(")")
 
 	return out.String()
 }
 
+// Boolean represents a true or false literal.
 type Boolean struct {
+	// Token is the true or false keyword token.
 	Token token.Token
+	// Value is the parsed Boolean value.
 	Value bool
 }
 
 func (b *Boolean) expressionNode() {}
 
+// TokenLiteral returns the Boolean keyword token's literal.
 func (b *Boolean) TokenLiteral() string {
 	return b.Token.Literal
 }
 
+// Position returns the Boolean keyword's position.
 func (b *Boolean) Position() token.Position { return b.Token.Position }
 
+// String returns the token's spelling rather than formatting Value.
 func (b *Boolean) String() string {
 	return b.Token.Literal
 }
 
+// Null represents the null literal.
 type Null struct {
+	// Token is the null keyword token.
 	Token token.Token
 }
 
 func (b *Null) expressionNode() {}
 
+// TokenLiteral returns the null keyword token's literal.
 func (b *Null) TokenLiteral() string {
 	return b.Token.Literal
 }
 
+// Position returns the null keyword's position.
 func (b *Null) Position() token.Position { return b.Token.Position }
 
+// String returns the null keyword token's spelling.
 func (b *Null) String() string {
 	return b.Token.Literal
 }
 
+// IfExpression represents a conditional expression with an optional else branch.
 type IfExpression struct {
-	Token       token.Token // The 'if' token
-	Condition   Expression
+	// Token is the if keyword token.
+	Token token.Token
+	// Condition determines which branch is evaluated.
+	Condition Expression
+	// Consequence is the block evaluated when Condition is truthy.
 	Consequence *BlockStatement
+	// Alternative is the else block, or nil if there is no else branch.
+	// An else-if is represented as a block containing the nested if expression.
 	Alternative *BlockStatement
 }
 
 func (ie *IfExpression) expressionNode() {}
 
+// TokenLiteral returns the if keyword token's literal.
 func (ie *IfExpression) TokenLiteral() string {
 	return ie.Token.Literal
 }
 
+// Position returns the if keyword's position.
 func (ie *IfExpression) Position() token.Position { return ie.Token.Position }
 
+// String formats the condition and branches for debugging, without adding block braces.
 func (ie *IfExpression) String() string {
 	var out bytes.Buffer
 
@@ -270,34 +346,47 @@ func (ie *IfExpression) String() string {
 	return out.String()
 }
 
+// BlockStatement groups a sequence of statements.
 type BlockStatement struct {
-	Token      token.Token // the { token
+	// Token is the opening brace token, if the block has one in the source.
+	Token token.Token
+	// Statements holds the block's statements in order.
 	Statements []Statement
 }
 
 func (bs *BlockStatement) statementNode() {}
 
+// TokenLiteral returns the opening brace's literal, or an empty string for a block with no token.
 func (bs *BlockStatement) TokenLiteral() string {
 	return bs.Token.Literal
 }
 
+// Position returns the opening brace's position, or the zero position for a block with no token.
 func (bs *BlockStatement) Position() token.Position { return bs.Token.Position }
 
+// String concatenates the statements' debug representations without braces or separators.
 func (bs *BlockStatement) String() string {
 	var out bytes.Buffer
 
-	for _, s := range bs.Statements {
+	for i, s := range bs.Statements {
+		if i > 0 {
+			out.WriteByte('\n')
+		}
 		out.WriteString(s.String())
 	}
 
 	return out.String()
 }
 
+// Parameter declares a function parameter with an optional default expression.
 type Parameter struct {
-	Name    *Identifier
+	// Name is the identifier declared by the parameter.
+	Name *Identifier
+	// Default supplies the value when no argument is provided, or is nil if there is no default.
 	Default Expression
 }
 
+// String returns the parameter name followed by " = " and its default expression, if present.
 func (p Parameter) String() string {
 	if p.Default == nil {
 		return p.Name.String()
@@ -305,20 +394,27 @@ func (p Parameter) String() string {
 	return p.Name.String() + " = " + p.Default.String()
 }
 
+// FunctionLiteral represents a function defined with fn.
 type FunctionLiteral struct {
-	Token      token.Token // The 'fn' token
+	// Token is the fn keyword token.
+	Token token.Token
+	// Parameters lists the declared parameters in order.
 	Parameters []Parameter
-	Body       *BlockStatement
+	// Body is the function's statement block.
+	Body *BlockStatement
 }
 
 func (fl *FunctionLiteral) expressionNode() {}
 
+// TokenLiteral returns the fn keyword token's literal.
 func (fl *FunctionLiteral) TokenLiteral() string {
 	return fl.Token.Literal
 }
 
+// Position returns the fn keyword's position.
 func (fl *FunctionLiteral) Position() token.Position { return fl.Token.Position }
 
+// String formats the parameter list and function body for debugging, without adding body braces.
 func (fl *FunctionLiteral) String() string {
 	var out bytes.Buffer
 	var params []string
@@ -336,20 +432,27 @@ func (fl *FunctionLiteral) String() string {
 	return out.String()
 }
 
+// CallExpression represents a call to a callable value.
 type CallExpression struct {
-	Token     token.Token // The '(' token
-	Function  Expression  // Identifier or FunctionLiteral
+	// Token is the opening parenthesis token of the argument list.
+	Token token.Token
+	// Function is the expression that yields the callee.
+	Function Expression
+	// Arguments lists the argument expressions in call order.
 	Arguments []Expression
 }
 
 func (ce *CallExpression) expressionNode() {}
 
+// TokenLiteral returns the opening parenthesis token's literal.
 func (ce *CallExpression) TokenLiteral() string {
 	return ce.Token.Literal
 }
 
+// Position returns the opening parenthesis's position, not the callee's.
 func (ce *CallExpression) Position() token.Position { return ce.Token.Position }
 
+// String formats the callee followed by its comma-separated arguments in parentheses.
 func (ce *CallExpression) String() string {
 	var out bytes.Buffer
 	var args []string
@@ -366,26 +469,42 @@ func (ce *CallExpression) String() string {
 	return out.String()
 }
 
+// StringLiteral represents a string value, including keys synthesized from dot selectors.
 type StringLiteral struct {
+	// Token is the string token or the selector's identifier token.
 	Token token.Token
+	// Value is the decoded string or the selector's name.
 	Value string
 }
 
-func (sl *StringLiteral) expressionNode()      {}
+func (sl *StringLiteral) expressionNode() {}
+
+// TokenLiteral returns the token literal, which is decoded text for a string token.
 func (sl *StringLiteral) TokenLiteral() string { return sl.Token.Literal }
 
+// Position returns the opening quote's position, or the selector identifier's position.
 func (sl *StringLiteral) Position() token.Position { return sl.Token.Position }
-func (sl *StringLiteral) String() string           { return sl.Token.Literal }
 
+// String returns the token literal without adding quotes or escaping its contents.
+func (sl *StringLiteral) String() string { return sl.Token.Literal }
+
+// ArrayLiteral represents an array literal.
 type ArrayLiteral struct {
-	Token    token.Token // the '[' token
+	// Token is the opening bracket token.
+	Token token.Token
+	// Elements lists the element expressions in order.
 	Elements []Expression
 }
 
-func (al *ArrayLiteral) expressionNode()      {}
+func (al *ArrayLiteral) expressionNode() {}
+
+// TokenLiteral returns the opening bracket token's literal.
 func (al *ArrayLiteral) TokenLiteral() string { return al.Token.Literal }
 
+// Position returns the opening bracket's position.
 func (al *ArrayLiteral) Position() token.Position { return al.Token.Position }
+
+// String formats the comma-separated elements inside square brackets.
 func (al *ArrayLiteral) String() string {
 	var out bytes.Buffer
 	var elements []string
@@ -401,20 +520,27 @@ func (al *ArrayLiteral) String() string {
 	return out.String()
 }
 
+// IndexExpression represents bracket indexing or dot selection.
 type IndexExpression struct {
-	Token token.Token // The [ token
-	Left  Expression
+	// Token is the opening bracket or dot token.
+	Token token.Token
+	// Left is the expression being indexed.
+	Left Expression
+	// Index is the index expression or the string key from a dot selector.
 	Index Expression
 }
 
 func (ie *IndexExpression) expressionNode() {}
 
+// TokenLiteral returns the opening bracket or dot token's literal.
 func (ie *IndexExpression) TokenLiteral() string {
 	return ie.Token.Literal
 }
 
+// Position returns the opening bracket or dot token's position.
 func (ie *IndexExpression) Position() token.Position { return ie.Token.Position }
 
+// String uses parenthesized bracket notation, even for a dot selector.
 func (ie *IndexExpression) String() string {
 	var out bytes.Buffer
 
@@ -427,19 +553,25 @@ func (ie *IndexExpression) String() string {
 	return out.String()
 }
 
+// HashLiteral represents a hash literal with key and value expressions.
 type HashLiteral struct {
-	Token token.Token // the '{' token
+	// Token is the opening brace token.
+	Token token.Token
+	// Pairs maps key expressions to value expressions without retaining source order.
 	Pairs map[Expression]Expression
 }
 
 func (hl *HashLiteral) expressionNode() {}
 
+// TokenLiteral returns the opening brace token's literal.
 func (hl *HashLiteral) TokenLiteral() string {
 	return hl.Token.Literal
 }
 
+// Position returns the opening brace's position.
 func (hl *HashLiteral) Position() token.Position { return hl.Token.Position }
 
+// String formats the key-value pairs inside braces in unspecified order.
 func (hl *HashLiteral) String() string {
 	var out bytes.Buffer
 	var pairs []string
@@ -455,94 +587,132 @@ func (hl *HashLiteral) String() string {
 	return out.String()
 }
 
-// AssignmentExpression represents an assignment expression of the form:
-// x = 1 or xs[1] = 2
+// AssignmentExpression represents an assignment such as x = 1 or xs[1] = 2.
 type AssignmentExpression struct {
-	Token token.Token // The = token
-	Left  Expression
+	// Token is the assignment operator token.
+	Token token.Token
+	// Left is the identifier or index expression being assigned to.
+	Left Expression
+	// Value is the expression whose value is assigned.
 	Value Expression
 }
 
 func (ae *AssignmentExpression) expressionNode() {}
 
-// TokenLiteral prints the literal value of the token associated with this node
+// TokenLiteral returns the assignment operator token's literal.
 func (ae *AssignmentExpression) TokenLiteral() string {
 	return ae.Token.Literal
 }
 
+// Position returns the assignment operator's position.
 func (ae *AssignmentExpression) Position() token.Position { return ae.Token.Position }
 
-// String returns a stringified version of the AST for debugging
+// String formats the assignment with spaces around the operator.
 func (ae *AssignmentExpression) String() string {
 	var out bytes.Buffer
 
-	out.WriteString(ae.Left.String() + " ")
+	out.WriteString(ae.Left.String())
+	out.WriteByte(' ')
 	out.WriteString(ae.TokenLiteral())
-	out.WriteString(" " + ae.Value.String() + ";")
+	out.WriteByte(' ')
+	out.WriteString(ae.Value.String())
 
 	return out.String()
 }
 
+// TryStatement represents a try block followed by a catch block, a finally block, or both.
 type TryStatement struct {
-	Token     token.Token
-	Body      *BlockStatement
+	// Token is the try keyword token.
+	Token token.Token
+	// Body is the block guarded by the try statement.
+	Body *BlockStatement
+	// CatchName is the name bound to the caught error, or nil if no name is declared.
 	CatchName *Identifier
-	Catch     *BlockStatement
-	Finally   *BlockStatement
+	// Catch is the error handling block, or nil if omitted.
+	Catch *BlockStatement
+	// Finally is the cleanup block, or nil if omitted.
+	Finally *BlockStatement
 }
 
-func (s *TryStatement) statementNode()           {}
-func (s *TryStatement) TokenLiteral() string     { return s.Token.Literal }
+func (s *TryStatement) statementNode() {}
+
+// TokenLiteral returns the try keyword token's literal.
+func (s *TryStatement) TokenLiteral() string { return s.Token.Literal }
+
+// Position returns the try keyword's position.
 func (s *TryStatement) Position() token.Position { return s.Token.Position }
+
+// String formats the try block and any catch or finally clauses for debugging.
 func (s *TryStatement) String() string {
 	var out strings.Builder
-	out.WriteString("try { " + s.Body.String() + " }")
+	out.WriteString("try { ")
+	out.WriteString(s.Body.String())
+	out.WriteString(" }")
 	if s.Catch != nil {
 		out.WriteString(" catch")
 		if s.CatchName != nil {
-			out.WriteString(" (" + s.CatchName.String() + ")")
+			out.WriteString(" (")
+			out.WriteString(s.CatchName.String())
+			out.WriteByte(')')
 		}
-		out.WriteString(" { " + s.Catch.String() + " }")
+		out.WriteString(" { ")
+		out.WriteString(s.Catch.String())
+		out.WriteString(" }")
 	}
 	if s.Finally != nil {
-		out.WriteString(" finally { " + s.Finally.String() + " }")
+		out.WriteString(" finally { ")
+		out.WriteString(s.Finally.String())
+		out.WriteString(" }")
 	}
 	return out.String()
 }
 
+// ThrowStatement represents a statement that raises an error.
 type ThrowStatement struct {
+	// Token is the throw keyword token.
 	Token token.Token
+	// Value is the expression supplied to throw.
 	Value Expression
 }
 
-func (s *ThrowStatement) statementNode()           {}
-func (s *ThrowStatement) TokenLiteral() string     { return s.Token.Literal }
+func (s *ThrowStatement) statementNode() {}
+
+// TokenLiteral returns the throw keyword token's literal.
+func (s *ThrowStatement) TokenLiteral() string { return s.Token.Literal }
+
+// Position returns the throw keyword's position.
 func (s *ThrowStatement) Position() token.Position { return s.Token.Position }
+
+// String formats the throw keyword and its value, if present.
 func (s *ThrowStatement) String() string {
 	if s.Value == nil {
 		return s.TokenLiteral()
 	}
-	return s.TokenLiteral() + " " + s.Value.String() + ";"
+	return s.TokenLiteral() + " " + s.Value.String()
 }
 
-// Comment is a comment
+// Comment represents a line comment introduced by #.
 type Comment struct {
-	Token token.Token // the token.COMMENT token
+	// Token is the comment's token.HASH token.
+	Token token.Token
+	// Value is the text after #, excluding the line ending.
 	Value string
 }
 
 func (c *Comment) statementNode() {}
 
-// TokenLiteral prints the literal value of the token associated with this node
+// TokenLiteral returns the comment token's text, without the leading #.
 func (c *Comment) TokenLiteral() string { return c.Token.Literal }
 
+// Position returns the position of the leading #.
 func (c *Comment) Position() token.Position { return c.Token.Position }
 
-// String returns a stringified version of the AST for debugging
+// String joins the token literal and Value with a space for debugging; it does not restore the #.
 func (c *Comment) String() string {
 	var out bytes.Buffer
 
-	out.WriteString(c.TokenLiteral() + " ")
+	out.WriteString(c.TokenLiteral())
+	out.WriteByte(' ')
 	out.WriteString(c.Value)
 
 	return out.String()

@@ -1,3 +1,4 @@
+// Package typing provides runtime argument checks for Monkey calls.
 package typing
 
 import (
@@ -5,8 +6,10 @@ import (
 	"monkey/object"
 )
 
+// CheckFunc validates the arguments to the named callable and returns an error on failure.
 type CheckFunc func(name string, args []object.Object) error
 
+// Check runs checks in order, returning the first error or nil if all checks pass.
 func Check(name string, args []object.Object, checks ...CheckFunc) error {
 	for _, check := range checks {
 		if err := check(name, args); err != nil {
@@ -24,6 +27,7 @@ func argumentWord(n int) string {
 	return "arguments"
 }
 
+// ExactArgs returns a check that requires exactly n arguments.
 func ExactArgs(n int) CheckFunc {
 	return func(name string, args []object.Object) error {
 		if len(args) != n {
@@ -37,6 +41,7 @@ func ExactArgs(n int) CheckFunc {
 	}
 }
 
+// MinimumArgs returns a check that requires at least n arguments.
 func MinimumArgs(n int) CheckFunc {
 	return func(name string, args []object.Object) error {
 		if len(args) < n {
@@ -50,6 +55,7 @@ func MinimumArgs(n int) CheckFunc {
 	}
 }
 
+// RangeOfArgs returns a check that requires between n and m arguments, inclusive.
 func RangeOfArgs(n, m int) CheckFunc {
 	return func(name string, args []object.Object) error {
 		if len(args) < n || len(args) > m {
@@ -63,9 +69,12 @@ func RangeOfArgs(n, m int) CheckFunc {
 	}
 }
 
-// AnyType tells WithTypes to skip validation for that argument.
+// AnyType tells WithTypes to skip the type check at that argument position.
 const AnyType object.Type = ""
 
+// WithTypes returns a check that compares each argument's type with the
+// corresponding entry in types, skipping AnyType entries. It does not check
+// argument count: missing arguments and arguments beyond types are ignored.
 func WithTypes(types ...object.Type) CheckFunc {
 	return func(name string, args []object.Object) error {
 		for i, t := range types {
@@ -81,6 +90,8 @@ func WithTypes(types ...object.Type) CheckFunc {
 	}
 }
 
+// AllOfType returns a check that requires every supplied argument to have type t.
+// The check accepts an empty argument list.
 func AllOfType(t object.Type) CheckFunc {
 	return func(name string, args []object.Object) error {
 		for i, arg := range args {

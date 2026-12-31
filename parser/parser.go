@@ -13,18 +13,26 @@ import (
 // Precedence represents the binding power of an operator
 type Precedence int
 
-// Operators & Calls
 const (
-	_           Precedence = iota
-	LOWEST                 // LOWEST
-	ASSIGN                 // =
-	EQUALS                 // ==
-	LESSGREATER            // > or <
-	SUM                    // +
-	PRODUCT                // *
-	PREFIX                 // -X or !X
-	CALL                   // myFunction(X)
-	INDEX                  // INDEX
+	_ Precedence = iota
+	// LOWEST is the starting precedence for a full expression.
+	LOWEST
+	// ASSIGN is the precedence of assignment.
+	ASSIGN
+	// EQUALS is the precedence of equality and inequality.
+	EQUALS
+	// LESSGREATER is the precedence of ordering comparisons.
+	LESSGREATER
+	// SUM is the precedence of addition and subtraction.
+	SUM
+	// PRODUCT is the precedence of multiplication and division.
+	PRODUCT
+	// PREFIX is the precedence of unary operators.
+	PREFIX
+	// CALL is the precedence of function calls.
+	CALL
+	// INDEX is the precedence of indexing and field selection.
+	INDEX
 )
 
 var precedences = map[token.Type]Precedence{
@@ -47,18 +55,19 @@ type (
 	infixParseFn  func(ast.Expression) ast.Expression
 )
 
-// Parser struct
+// Parser builds a Monkey AST and collects source diagnostics.
 type Parser struct {
 	diagnostics    []object.Diagnostic
 	reported       map[token.Position]bool
 	curToken       token.Token
 	peekToken      token.Token
+	inFinally      bool
 	l              *lexer.Lexer
 	infixParseFns  map[token.Type]infixParseFn
 	prefixParseFns map[token.Type]prefixParseFn
 }
 
-// New creates a new instance of parser
+// New creates a parser for the given lexer.
 func New(l *lexer.Lexer) *Parser {
 	p := &Parser{
 		l:              l,
@@ -124,7 +133,7 @@ func (p *Parser) ParseProgram() *ast.Program {
 	program.Statements = []ast.Statement{}
 
 	for p.curToken.Type != token.EOF {
-		stmt := p.parseStatement()
+		stmt := p.parseLine(token.EOF)
 
 		if stmt != nil {
 			program.Statements = append(program.Statements, stmt)
@@ -168,8 +177,11 @@ func (p *Parser) report(at token.Token, message string) {
 }
 
 func describeToken(t token.Token) string {
-	if t.Type == token.EOF {
+	switch t.Type {
+	case token.EOF:
 		return "end of input"
+	case token.NEWLINE:
+		return "a newline"
 	}
 	return fmt.Sprintf("%q", t.Literal)
 }
@@ -182,10 +194,30 @@ func (p *Parser) registerInfix(tokenType token.Type, fn infixParseFn) {
 	p.infixParseFns[tokenType] = fn
 }
 
-func (p *Parser) parseStatement() ast.Statement {
+// parseLine leaves the separator or block terminator in lookahead.
+func (p *Parser) parseLine(end token.Type) ast.Statement {
 	switch p.curToken.Type {
+	case token.NEWLINE:
+		return nil
 	case token.HASH:
 		return p.parseComment()
+	}
+	stmt := p.parseStatement()
+	if stmt == nil || p.curTokenIs(token.NEWLINE) {
+		return stmt
+	}
+	if !p.peekTokenIs(token.NEWLINE) && !p.peekTokenIs(token.HASH) &&
+		!p.peekTokenIs(end) && !p.peekTokenIs(token.EOF) {
+		p.report(p.peekToken, fmt.Sprintf("expected a newline between statements, got %s", describeToken(p.peekToken)))
+		for !p.peekTokenIs(token.NEWLINE) && !p.peekTokenIs(end) && !p.peekTokenIs(token.EOF) {
+			p.nextToken()
+		}
+	}
+	return stmt
+}
+
+func (p *Parser) parseStatement() ast.Statement {
+	switch p.curToken.Type {
 	case token.RETURN:
 		return p.parseReturnStatement()
 	case token.TRY:
@@ -194,9 +226,6 @@ func (p *Parser) parseStatement() ast.Statement {
 		stmt := &ast.ThrowStatement{Token: p.curToken}
 		p.nextToken()
 		stmt.Value = p.parseExpression(LOWEST)
-		if p.peekTokenIs(token.SEMICOLON) {
-			p.nextToken()
-		}
 		return stmt
 	case token.CATCH, token.FINALLY:
 		p.report(p.curToken, fmt.Sprintf("%s must follow a try block", p.curToken.Literal))
@@ -238,14 +267,14 @@ func (p *Parser) parseTryStatement() ast.Statement {
 		if !p.expectPeek(token.LBRACE) {
 			return nil
 		}
+		wasInFinally := p.inFinally
+		p.inFinally = true
 		stmt.Finally = p.parseBlockStatement()
+		p.inFinally = wasInFinally
 	}
 	if stmt.Catch == nil && stmt.Finally == nil {
 		p.report(p.peekToken, fmt.Sprintf("expected 'catch' or 'finally' after try block, got %s", describeToken(p.peekToken)))
 		return nil
-	}
-	if p.peekTokenIs(token.SEMICOLON) {
-		p.nextToken()
 	}
 	return stmt
 }
@@ -257,10 +286,6 @@ func (p *Parser) parseComment() ast.Statement {
 func (p *Parser) parseExpressionStatement() *ast.ExpressionStatement {
 	stmt := &ast.ExpressionStatement{Token: p.curToken}
 	stmt.Expression = p.parseExpression(LOWEST)
-
-	if p.peekTokenIs(token.SEMICOLON) {
-		p.nextToken()
-	}
 
 	return stmt
 }
@@ -276,7 +301,7 @@ func (p *Parser) parseExpression(precedence Precedence) ast.Expression {
 
 	leftExp := prefix()
 
-	for leftExp != nil && !p.peekTokenIs(token.SEMICOLON) && precedence < p.peekPrecedence() {
+	for leftExp != nil && precedence < p.peekPrecedence() {
 		infix := p.infixParseFns[p.peekToken.Type]
 
 		if infix == nil {
@@ -353,6 +378,11 @@ func (p *Parser) parseIfExpression() ast.Expression {
 }
 
 func (p *Parser) parseFunctionLiteral() ast.Expression {
+	// Returns in a nested function (including its defaults) do not exit the enclosing block.
+	wasInFinally := p.inFinally
+	p.inFinally = false
+	defer func() { p.inFinally = wasInFinally }()
+
 	lit := &ast.FunctionLiteral{Token: p.curToken}
 
 	if !p.expectPeek(token.LPAREN) {
@@ -451,6 +481,9 @@ func (p *Parser) parseExpressionList(end token.Type) []ast.Expression {
 
 	for p.peekTokenIs(token.COMMA) {
 		p.nextToken()
+		if p.peekTokenIs(end) {
+			break
+		}
 		p.nextToken()
 		list = append(list, p.parseExpression(LOWEST))
 	}
@@ -519,6 +552,9 @@ func (p *Parser) parseFunctionParameters() []ast.Parameter {
 			break
 		}
 		p.nextToken()
+		if p.peekTokenIs(token.RPAREN) {
+			break
+		}
 	}
 
 	if !p.expectPeek(token.RPAREN) {
@@ -535,7 +571,7 @@ func (p *Parser) parseBlockStatement() *ast.BlockStatement {
 	p.nextToken()
 
 	for !p.curTokenIs(token.RBRACE) && !p.curTokenIs(token.EOF) {
-		stmt := p.parseStatement()
+		stmt := p.parseLine(token.RBRACE)
 
 		if stmt != nil {
 			block.Statements = append(block.Statements, stmt)
@@ -625,15 +661,14 @@ func (p *Parser) parseFloatLiteral() ast.Expression {
 }
 
 func (p *Parser) parseReturnStatement() *ast.ReturnStatement {
+	if p.inFinally {
+		p.report(p.curToken, "return is not allowed inside a finally block")
+	}
 	stmt := &ast.ReturnStatement{Token: p.curToken}
 
 	p.nextToken()
 
 	stmt.ReturnValue = p.parseExpression(LOWEST)
-
-	if p.peekTokenIs(token.SEMICOLON) {
-		p.nextToken()
-	}
 
 	return stmt
 }

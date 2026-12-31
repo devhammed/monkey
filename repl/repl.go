@@ -1,3 +1,4 @@
+// Package repl provides the interactive Monkey read-eval-print loop.
 package repl
 
 import (
@@ -11,7 +12,9 @@ import (
 	"strings"
 )
 
-// Start is the repl loop function
+// Start greets the user and runs an interactive Monkey session in the current
+// working directory. It reads from standard input and writes prompts and results
+// to standard output and diagnostics to standard error.
 func Start() {
 	cwd, err := os.Getwd()
 	if err != nil {

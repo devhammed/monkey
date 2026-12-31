@@ -19,7 +19,7 @@ var (
 	builtins = map[string]*object.Builtin{}
 )
 
-// Run lexes, parses, and evaluates code
+// Run parses and evaluates Monkey source in env, returning a raised error on failure.
 func Run(
 	code string,
 	file string,
@@ -54,7 +54,7 @@ func Run(
 	return Eval(program, env)
 }
 
-// Eval evaluates the AST passed
+// Eval evaluates a Monkey AST node in env and adds a source position to raised errors.
 func Eval(node ast.Node, env *object.Environment) object.Object {
 	result := evalNode(node, env)
 	if failure, ok := object.AsRaisedError(result); ok && node != nil {

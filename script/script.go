@@ -1,3 +1,4 @@
+// Package script runs Monkey source files from the command line.
 package script
 
 import (
@@ -8,7 +9,9 @@ import (
 	"path/filepath"
 )
 
-// Start runs the script file passed
+// Start runs the Monkey script named by the first command-line argument.
+// The caller must ensure that os.Args contains that argument. Start reports
+// path, read, or uncaught script errors to standard error and exits with status 1.
 func Start() {
 	file := os.Args[1]
 	abs, err := filepath.Abs(file)

@@ -9,15 +9,18 @@ import (
 	"testing"
 )
 
+// TestRequireCachesAcrossCallsAndModules checks that direct and indirect loads
+// share one module instance per runtime, even when paths differ.
 func TestRequireCachesAcrossCallsAndModules(t *testing.T) {
 	dir := t.TempDir()
-	leaf := writeModule(t, dir, "leaf.monkey", `print("leaf loaded"); Value = 42;`)
-	parent := writeModule(t, dir, "parent.monkey", `Leaf = require(DIR + "/leaf.monkey");`)
+	leaf := writeModule(t, dir, "leaf.monkey", `print("leaf loaded")
+	Value = 42`)
+	parent := writeModule(t, dir, "parent.monkey", `Leaf = require(DIR + "/leaf.monkey")`)
 	env, output := moduleTestEnvironment()
 	source := fmt.Sprintf(`
-load = fn() { require(%q) };
-first = load().Leaf;
-second = require(%q);
+load = fn() { require(%q) }
+first = load().Leaf
+second = require(%q)
 [first == second, second.Value]`, parent, dir+string(filepath.Separator)+"."+string(filepath.Separator)+"leaf.monkey")
 	assertModuleResult(t, Run(source, "main.monkey", dir, true, env), "[true, 42]")
 	assertModuleResult(t, Run(fmt.Sprintf(`require(%q) == first`, leaf), "main.monkey", dir, true, env), "true")
@@ -32,9 +35,11 @@ second = require(%q);
 	}
 }
 
+// TestRequireResolvesSymlinkAliases checks that a symlink and its target share
+// one cached module instance.
 func TestRequireResolvesSymlinkAliases(t *testing.T) {
 	dir := t.TempDir()
-	file := writeModule(t, dir, "original.monkey", `print("loaded");`)
+	file := writeModule(t, dir, "original.monkey", `print("loaded")`)
 	alias := filepath.Join(dir, "alias.monkey")
 	if err := os.Symlink(file, alias); err != nil {
 		t.Skipf("cannot create symlink: %v", err)
@@ -47,11 +52,13 @@ func TestRequireResolvesSymlinkAliases(t *testing.T) {
 	}
 }
 
+// TestRequireCachesModuleFailuresWithoutCachingCallerTrace checks that a failing
+// module runs once but each load reports its own call site.
 func TestRequireCachesModuleFailuresWithoutCachingCallerTrace(t *testing.T) {
 	dir := t.TempDir()
-	file := writeModule(t, dir, "broken.monkey", "print(\"loaded\");\nthrow error(\"broken\");")
+	file := writeModule(t, dir, "broken.monkey", "print(\"loaded\")\nthrow error(\"broken\")")
 	env, output := moduleTestEnvironment()
-	source := fmt.Sprintf("try { require(%q); } catch (err) { first = err; }\ntry { require(%q); } catch (err) { second = err; }\nfirst == second", file, file)
+	source := fmt.Sprintf("try { require(%q) } catch (err) { first = err }\ntry { require(%q) } catch (err) { second = err }\nfirst == second", file, file)
 	assertModuleResult(t, Run(source, "main.monkey", dir, true, env), "true")
 	if got := output.String(); got != "loaded\n" {
 		t.Fatalf("expected the failing module to execute once, got %q", got)
@@ -63,10 +70,12 @@ func TestRequireCachesModuleFailuresWithoutCachingCallerTrace(t *testing.T) {
 	}
 }
 
+// TestRequireRejectsCircularLoads checks that a two-module dependency cycle
+// raises an error naming the module being loaded again.
 func TestRequireRejectsCircularLoads(t *testing.T) {
 	dir := t.TempDir()
-	first := writeModule(t, dir, "first.monkey", `require(DIR + "/second.monkey");`)
-	writeModule(t, dir, "second.monkey", `require(DIR + "/first.monkey");`)
+	first := writeModule(t, dir, "first.monkey", `require(DIR + "/second.monkey")`)
+	writeModule(t, dir, "second.monkey", `require(DIR + "/first.monkey")`)
 	result := Run(fmt.Sprintf(`require(%q)`, first), "main.monkey", dir, true, object.NewEnvironment())
 	failure, ok := object.AsRaisedError(result)
 	if !ok || !strings.Contains(failure.Message, "require: circular load") || !strings.Contains(failure.Message, "first.monkey") {
@@ -74,9 +83,12 @@ func TestRequireRejectsCircularLoads(t *testing.T) {
 	}
 }
 
+// TestRequireDoesNotReexecuteEntryScript checks that requiring the running entry
+// script reports a circular load instead of executing it again.
 func TestRequireDoesNotReexecuteEntryScript(t *testing.T) {
 	dir := t.TempDir()
-	source := `print("main loaded"); try { require(FILE); } catch (err) { err.message }`
+	source := `print("main loaded")
+	try { require(FILE) } catch (err) { err.message }`
 	file := writeModule(t, dir, "main.monkey", source)
 	env, output := moduleTestEnvironment()
 	result := Run(source, file, dir, true, env)

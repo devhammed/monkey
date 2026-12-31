@@ -1,126 +1,138 @@
+// Package token defines the lexical tokens and source positions used by Monkey.
 package token
 
 import "fmt"
 
-// Type represents a type of token
+// Type identifies a lexical token category.
 type Type string
 
 const (
-	// ILLEGAL represents an illegal token
+	// ILLEGAL marks unrecognized input or a malformed token.
 	ILLEGAL Type = "ILLEGAL"
 
-	// EOF represents an end-of-file token
+	// EOF marks the end of input.
 	EOF Type = "EOF"
 
-	// IDENT represents an identifier e.g., add, foobar, x, y, ...
+	// IDENT identifies a name that is not a reserved keyword.
 	IDENT Type = "IDENT"
 
-	// INT represents an integer
+	// INT identifies an integer literal.
 	INT Type = "INT"
 
-	// FLOAT represents a floating-point number
+	// FLOAT identifies a floating-point literal.
 	FLOAT Type = "FLOAT"
 
-	// ASSIGN is an assignment token
+	// ASSIGN is the token for =, used in assignments and parameter defaults.
 	ASSIGN Type = "="
 
-	// PLUS is an addition token
+	// PLUS is the token for +.
 	PLUS Type = "+"
 
-	// MINUS is substration token
+	// MINUS is the token for -, used for subtraction and unary negation.
 	MINUS Type = "-"
 
-	// BANG is a bang token
+	// BANG is the token for the logical negation operator !.
 	BANG Type = "!"
 
-	// ASTERISK is a multiplication token
+	// ASTERISK is the token for the multiplication operator *.
 	ASTERISK Type = "*"
 
-	// SLASH is a slash token
+	// SLASH is the token for the division operator /.
 	SLASH Type = "/"
 
-	// LT represents lesser than token
+	// LT is the token for the less-than operator <.
 	LT Type = "<"
 
-	// GT represents greater than token
+	// GT is the token for the greater-than operator >.
 	GT Type = ">"
 
-	// EQ represents equals token
+	// EQ is the token for the equality operator ==.
 	EQ Type = "=="
 
-	// NOTEQ represents not equals token
+	// NOTEQ is the token for the inequality operator !=.
 	NOTEQ Type = "!="
 
-	// COMMA is a comma token
+	// COMMA is the token for a comma.
 	COMMA Type = ","
 
-	// SEMICOLON is a semicolon token
-	SEMICOLON Type = ";"
+	// NEWLINE marks a line break that can terminate a statement.
+	NEWLINE Type = "NEWLINE"
 
-	// LPAREN is a left parentheses token
+	// LPAREN is the token for an opening parenthesis.
 	LPAREN Type = "("
 
-	// RPAREN is a right parentheses token
+	// RPAREN is the token for a closing parenthesis.
 	RPAREN Type = ")"
 
-	// LBRACE is a left curly braces token
+	// LBRACE is the token for an opening brace.
 	LBRACE Type = "{"
 
-	// RBRACE is a right curly braces token
+	// RBRACE is the token for a closing brace.
 	RBRACE Type = "}"
 
-	// FUNCTION is a function token
+	// FUNCTION is the token for the fn keyword.
 	FUNCTION Type = "FUNCTION"
 
-	// TRUE is a truthy boolean token
+	// TRUE is the token for the boolean literal true.
 	TRUE Type = "TRUE"
 
-	// FALSE is a falsy boolean token
+	// FALSE is the token for the boolean literal false.
 	FALSE Type = "FALSE"
 
-	// NULL represents a null value
+	// NULL is the token for the null literal.
 	NULL Type = "NULL"
 
-	// IF is an if statement token
+	// IF is the token for the if keyword.
 	IF Type = "IF"
 
-	// ELSE is an else statement token
+	// ELSE is the token for the else keyword.
 	ELSE Type = "ELSE"
 
-	// RETURN is a return statement token
+	// RETURN is the token for the return keyword.
 	RETURN Type = "RETURN"
 
-	TRY     Type = "TRY"
-	CATCH   Type = "CATCH"
-	FINALLY Type = "FINALLY"
-	THROW   Type = "THROW"
+	// TRY is the token for the try keyword.
+	TRY Type = "TRY"
 
-	// STRING represents a string literal
+	// CATCH is the token for the catch keyword.
+	CATCH Type = "CATCH"
+
+	// FINALLY is the token for the finally keyword.
+	FINALLY Type = "FINALLY"
+
+	// THROW is the token for the throw keyword.
+	THROW Type = "THROW"
+
+	// STRING identifies a string literal.
 	STRING Type = "STRING"
 
-	// LBRACKET is the left bracket token
+	// LBRACKET is the token for an opening square bracket.
 	LBRACKET Type = "["
 
-	// RBRACKET is the right bracket token
+	// RBRACKET is the token for a closing square bracket.
 	RBRACKET Type = "]"
 
-	// COLON is a colon token
+	// COLON is the token for a colon.
 	COLON Type = ":"
 
-	// HASH is a hash token
+	// HASH identifies a line comment introduced by #.
 	HASH Type = "#"
 
-	// DOT is a dot token
+	// DOT is the token for a period, used in selectors.
 	DOT Type = "."
 )
 
 // Position identifies a source location. Lines and columns start at 1.
 type Position struct {
-	File   string
-	Line   int
+	// File is the source name, or empty when no name is available.
+	File string
+	// Line is the one-based line number.
+	Line int
+	// Column is the one-based column number.
 	Column int
 }
 
+// String formats the position as file:line:column, or line:column if File is empty.
 func (p Position) String() string {
 	if p.File != "" {
 		return fmt.Sprintf("%s:%d:%d", p.File, p.Line, p.Column)
@@ -128,16 +140,21 @@ func (p Position) String() string {
 	return fmt.Sprintf("%d:%d", p.Line, p.Column)
 }
 
-// Token represents a single token.
+// Token represents a lexical item, end of input, or a lexical error.
 type Token struct {
-	Type       Type
-	Literal    string
-	Position   Position
-	LexError   string // Set on illegal tokens.
-	Incomplete bool   // A token that ran out of input before its closing delimiter.
+	// Type identifies the token's category.
+	Type Type
+	// Literal holds the token text. String tokens hold decoded content,
+	// and comment tokens omit the leading # and line ending.
+	Literal string
+	// Position marks where the token starts in the source.
+	Position Position
+	// LexError holds a lexer diagnostic, if one was provided for an illegal token.
+	LexError string
+	// Incomplete reports whether input ended before the token's closing delimiter.
+	Incomplete bool
 }
 
-// keywords map are the supported language keywords
 var keywords = map[string]Type{
 	"fn":      FUNCTION,
 	"true":    TRUE,
@@ -152,7 +169,7 @@ var keywords = map[string]Type{
 	"throw":   THROW,
 }
 
-// LookupIdent checks if a string is an identifier
+// LookupIdent returns the token type for a reserved keyword, or IDENT otherwise.
 func LookupIdent(ident string) Type {
 	if tok, ok := keywords[ident]; ok {
 		return tok

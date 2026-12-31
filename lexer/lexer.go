@@ -1,3 +1,4 @@
+// Package lexer turns Monkey source code into a stream of tokens.
 package lexer
 
 import (
@@ -8,21 +9,24 @@ import (
 	"unicode/utf8"
 )
 
-// Lexer is a source code lexing struct
+// Lexer scans Monkey source code and tracks token positions.
+// Create a Lexer with [New] or [NewSource].
 type Lexer struct {
 	input        string
 	position     int
 	readPosition int
 	ch           byte
 	location     token.Position
+	canEndLine   bool
 }
 
-// New creates a new instance of Lexer
+// New returns a lexer for input with no source name.
 func New(input string) *Lexer {
 	return NewSource(input, "")
 }
 
-// NewSource creates a lexer that records the source name on every token.
+// NewSource returns a lexer for input that uses file as the source name in
+// each token's position.
 func NewSource(input, file string) *Lexer {
 	l := &Lexer{input: input, location: token.Position{File: file, Line: 1, Column: 1}}
 	l.readChar()
@@ -34,11 +38,43 @@ func (l *Lexer) newToken(tokenType token.Type) token.Token {
 	return token.Token{Type: tokenType, Literal: string(l.ch)}
 }
 
-// NextToken returns the next character in source code stream
+// NextToken returns the next token with its starting position. A line break
+// after a token that can end a statement is returned as [token.NEWLINE].
 func (l *Lexer) NextToken() (tok token.Token) {
-	l.skipWhitespace()
+	for {
+		switch l.ch {
+		case ' ', '\t':
+			l.readChar()
+		case '\r', '\n':
+			start, ch := l.location, l.ch
+			l.readChar()
+			if ch == '\r' && l.ch == '\n' {
+				l.readChar()
+			}
+			if l.canEndLine {
+				l.canEndLine = false
+				return token.Token{Type: token.NEWLINE, Literal: "\n", Position: start}
+			}
+		default:
+			return l.readToken()
+		}
+	}
+}
+
+func (l *Lexer) readToken() (tok token.Token) {
 	start := l.location
-	defer func() { tok.Position = start }()
+	defer func() {
+		tok.Position = start
+		switch tok.Type {
+		case token.IDENT, token.INT, token.FLOAT, token.STRING, token.TRUE, token.FALSE, token.NULL,
+			token.RETURN, token.THROW, token.RPAREN, token.RBRACKET, token.RBRACE, token.ILLEGAL:
+			l.canEndLine = true
+		case token.HASH:
+			// A comment does not change whether the preceding token ends a statement.
+		default:
+			l.canEndLine = false
+		}
+	}()
 
 	switch l.ch {
 	case '#':
@@ -76,7 +112,8 @@ func (l *Lexer) NextToken() (tok token.Token) {
 	case '>':
 		tok = l.newToken(token.GT)
 	case ';':
-		tok = l.newToken(token.SEMICOLON)
+		tok = l.newToken(token.ILLEGAL)
+		tok.LexError = "semicolons are not allowed; use a newline between statements"
 	case ',':
 		tok = l.newToken(token.COMMA)
 	case '(':
@@ -141,12 +178,6 @@ func (l *Lexer) NextToken() (tok token.Token) {
 	l.readChar()
 
 	return tok
-}
-
-func (l *Lexer) skipWhitespace() {
-	for l.ch == ' ' || l.ch == '\t' || l.ch == '\n' || l.ch == '\r' {
-		l.readChar()
-	}
 }
 
 func (l *Lexer) readLine() string {

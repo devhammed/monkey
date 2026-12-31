@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// TestString checks the debug representation of an assignment to an identifier.
 func TestString(t *testing.T) {
 	program := &AssignmentExpression{
 		Token: token.Token{Type: token.ASSIGN, Literal: "="},
@@ -20,7 +21,7 @@ func TestString(t *testing.T) {
 
 	programString := program.String()
 
-	if programString != "myVar = anotherVar;" {
+	if programString != "myVar = anotherVar" {
 		t.Errorf("program.String() wrong. got=%q", programString)
 	}
 }

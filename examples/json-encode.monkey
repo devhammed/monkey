@@ -5,7 +5,7 @@ profile = {
   "active": true,
   "ratio": 0.75,
   "scores": [10, 20, 30],
-  "metadata": null
-};
+  "metadata": null,
+}
 
-print(json_encode(profile, 2));
+print(json_encode(profile, 2))

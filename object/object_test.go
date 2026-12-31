@@ -2,6 +2,8 @@ package object
 
 import "testing"
 
+// TestStringHashKey checks that identical strings share a hash key and that
+// the two distinct sample strings have different keys.
 func TestStringHashKey(t *testing.T) {
 	hello1 := &String{Value: "Hello World"}
 	hello2 := &String{Value: "Hello World"}

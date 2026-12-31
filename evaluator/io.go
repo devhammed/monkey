@@ -13,13 +13,20 @@ import (
 )
 
 var (
-	ARGV         = &object.Array{}
-	STDIN        = &object.Resource{Kind: "STDIN", Handle: os.Stdin}
-	STDOUT       = &object.Resource{Kind: "STDOUT", Handle: os.Stdout}
-	STDERR       = &object.Resource{Kind: "STDERR", Handle: os.Stderr}
-	SEEK_START   = &object.Integer{Value: io.SeekStart}
+	// ARGV holds the command-line arguments after the interpreter executable.
+	ARGV = &object.Array{}
+	// STDIN wraps the process's standard input stream.
+	STDIN = &object.Resource{Kind: "STDIN", Handle: os.Stdin}
+	// STDOUT wraps the process's standard output stream.
+	STDOUT = &object.Resource{Kind: "STDOUT", Handle: os.Stdout}
+	// STDERR wraps the process's standard error stream.
+	STDERR = &object.Resource{Kind: "STDERR", Handle: os.Stderr}
+	// SEEK_START seeks relative to the beginning of a resource.
+	SEEK_START = &object.Integer{Value: io.SeekStart}
+	// SEEK_CURRENT seeks relative to the current position in a resource.
 	SEEK_CURRENT = &object.Integer{Value: io.SeekCurrent}
-	SEEK_END     = &object.Integer{Value: io.SeekEnd}
+	// SEEK_END seeks relative to the end of a resource.
+	SEEK_END = &object.Integer{Value: io.SeekEnd}
 )
 
 func init() {

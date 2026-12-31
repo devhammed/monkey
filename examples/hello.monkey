@@ -8,10 +8,10 @@ if (!MAIN) {
   print(FILE + " is executed directly")
 }
 
-hi = "hi world";
+hi = "hi world"
 
-Hello = "Hello World";
+Hello = "Hello World"
 
 Greet = fn(x) {
-  print("Hello " + x + "!");
-};
+  print("Hello " + x + "!")
+}

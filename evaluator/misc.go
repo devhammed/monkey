@@ -9,9 +9,13 @@ import (
 )
 
 var (
-	NULL    = &object.Null{}
-	TRUE    = &object.Boolean{Value: true}
-	FALSE   = &object.Boolean{Value: false}
+	// NULL is the shared Monkey null value.
+	NULL = &object.Null{}
+	// TRUE is the shared Monkey boolean true value.
+	TRUE = &object.Boolean{Value: true}
+	// FALSE is the shared Monkey boolean false value.
+	FALSE = &object.Boolean{Value: false}
+	// VERSION is the interpreter version exposed to Monkey programs.
 	VERSION = &object.String{Value: "v0.2.7"}
 )
 
