@@ -1,6 +1,9 @@
 package evaluator
 
 import (
+	"slices"
+	"strings"
+
 	"monkey/object"
 	"monkey/typing"
 )
@@ -111,9 +114,9 @@ func init() {
 				return newError("array_map: second argument must be callable, got %s", args[1].Type())
 			}
 
-			arr := args[0].(*object.Array)
-			elements := make([]object.Object, len(arr.Elements))
-			for i, element := range arr.Elements {
+			input := arrayCallbackInput(args[0])
+			elements := make([]object.Object, len(input))
+			for i, element := range input {
 				value := applyFunction(args[1], []object.Object{element, &object.Integer{Value: int64(i)}}, env, object.CallFrame{Name: "array_map callback"})
 				if isRaisedError(value) {
 					return value
@@ -133,7 +136,7 @@ func init() {
 				return newError("array_each: second argument must be callable, got %s", args[1].Type())
 			}
 
-			for i, element := range args[0].(*object.Array).Elements {
+			for i, element := range arrayCallbackInput(args[0]) {
 				value := applyFunction(args[1], []object.Object{element, &object.Integer{Value: int64(i)}}, env, object.CallFrame{Name: "array_each callback"})
 				if isRaisedError(value) {
 					return value
@@ -159,8 +162,7 @@ func init() {
 					args[1].Type())
 			}
 
-			arr := args[0].(*object.Array)
-			elements := arr.Elements
+			elements := arrayCallbackInput(args[0])
 			acc := args[2]
 
 			for i := range elements {
@@ -187,4 +189,222 @@ func init() {
 			return &object.Array{Elements: elements}
 		},
 	}
+
+	builtins["array_pop"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("array_pop", args, typing.ExactArgs(1), typing.WithTypes(object.ARRAY_OBJ)); err != nil {
+				return newError("%s", err.Error())
+			}
+
+			arr := args[0].(*object.Array)
+			if len(arr.Elements) == 0 {
+				return NULL
+			}
+
+			last := len(arr.Elements) - 1
+			value := arr.Elements[last]
+			arr.Elements[last] = nil
+			arr.Elements = arr.Elements[:last]
+			return value
+		},
+	}
+
+	builtins["array_shift"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("array_shift", args, typing.ExactArgs(1), typing.WithTypes(object.ARRAY_OBJ)); err != nil {
+				return newError("%s", err.Error())
+			}
+
+			arr := args[0].(*object.Array)
+			if len(arr.Elements) == 0 {
+				return NULL
+			}
+
+			value := arr.Elements[0]
+			last := copy(arr.Elements, arr.Elements[1:])
+			arr.Elements[last] = nil
+			arr.Elements = arr.Elements[:last]
+			return value
+		},
+	}
+
+	builtins["array_unshift"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("array_unshift", args, typing.MinimumArgs(2), typing.WithTypes(object.ARRAY_OBJ)); err != nil {
+				return newError("%s", err.Error())
+			}
+
+			arr := args[0].(*object.Array)
+			values := args[1:]
+			elements := make([]object.Object, len(values)+len(arr.Elements))
+			copy(elements, values)
+			copy(elements[len(values):], arr.Elements)
+			arr.Elements = elements
+			return NULL
+		},
+	}
+
+	builtins["array_reverse"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("array_reverse", args, typing.ExactArgs(1), typing.WithTypes(object.ARRAY_OBJ)); err != nil {
+				return newError("%s", err.Error())
+			}
+
+			elements := slices.Clone(args[0].(*object.Array).Elements)
+			slices.Reverse(elements)
+			return &object.Array{Elements: elements}
+		},
+	}
+
+	builtins["array_slice"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("array_slice", args, typing.RangeOfArgs(2, 3), typing.WithTypes(object.ARRAY_OBJ, object.INTEGER_OBJ, object.INTEGER_OBJ)); err != nil {
+				return newError("%s", err.Error())
+			}
+
+			elements := args[0].(*object.Array).Elements
+			start, end := sliceBounds(len(elements), args)
+			return &object.Array{Elements: slices.Clone(elements[start:end])}
+		},
+	}
+
+	builtins["array_concat"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("array_concat", args, typing.MinimumArgs(1), typing.AllOfType(object.ARRAY_OBJ)); err != nil {
+				return newError("%s", err.Error())
+			}
+
+			size := 0
+			for _, arg := range args {
+				size += len(arg.(*object.Array).Elements)
+			}
+			elements := make([]object.Object, 0, size)
+			for _, arg := range args {
+				elements = append(elements, arg.(*object.Array).Elements...)
+			}
+			return &object.Array{Elements: elements}
+		},
+	}
+
+	builtins["array_index"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("array_index", args, typing.ExactArgs(2), typing.WithTypes(object.ARRAY_OBJ)); err != nil {
+				return newError("%s", err.Error())
+			}
+
+			return &object.Integer{Value: int64(arrayIndex(args[0].(*object.Array), args[1]))}
+		},
+	}
+
+	builtins["array_contains"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("array_contains", args, typing.ExactArgs(2), typing.WithTypes(object.ARRAY_OBJ)); err != nil {
+				return newError("%s", err.Error())
+			}
+
+			return nativeBoolToBooleanObject(arrayIndex(args[0].(*object.Array), args[1]) >= 0)
+		},
+	}
+
+	builtins["array_filter"] = &object.Builtin{
+		Fn: func(env *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("array_filter", args, typing.ExactArgs(2), typing.WithTypes(object.ARRAY_OBJ)); err != nil {
+				return newError("%s", err.Error())
+			}
+
+			callback := args[1]
+			if !isCallable(callback) {
+				return newError("array_filter: second argument must be callable, got %s", callback.Type())
+			}
+
+			var elements []object.Object
+			for i, element := range arrayCallbackInput(args[0]) {
+				value := applyFunction(callback, []object.Object{element, &object.Integer{Value: int64(i)}}, env, object.CallFrame{Name: "array_filter callback"})
+				if isRaisedError(value) {
+					return value
+				}
+				if isTruthy(value) {
+					elements = append(elements, element)
+				}
+			}
+			return &object.Array{Elements: elements}
+		},
+	}
+
+	builtins["array_join"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("array_join", args, typing.RangeOfArgs(1, 2), typing.WithTypes(object.ARRAY_OBJ, object.STRING_OBJ)); err != nil {
+				return newError("%s", err.Error())
+			}
+
+			separator := ""
+			if len(args) == 2 {
+				separator = args[1].(*object.String).Value
+			}
+
+			elements := args[0].(*object.Array).Elements
+			parts := make([]string, len(elements))
+			for i, element := range elements {
+				part, ok := element.(*object.String)
+				if !ok {
+					return newError("array_join: expected element at index %d to be `STRING`, got `%s`", i, element.Type())
+				}
+				parts[i] = part.Value
+			}
+			return &object.String{Value: strings.Join(parts, separator)}
+		},
+	}
+
+	builtins["array_sort"] = &object.Builtin{Fn: sortArray}
+}
+
+func arrayCallbackInput(value object.Object) []object.Object {
+	// A callback can remove elements and clear slots in the original array.
+	return slices.Clone(value.(*object.Array).Elements)
+}
+
+func sortArray(_ *object.Environment, args ...object.Object) object.Object {
+	if err := typing.Check("array_sort", args, typing.RangeOfArgs(1, 2), typing.WithTypes(object.ARRAY_OBJ, object.BOOLEAN_OBJ)); err != nil {
+		return newError("%s", err.Error())
+	}
+
+	elements := slices.Clone(args[0].(*object.Array).Elements)
+	if len(elements) == 0 {
+		return &object.Array{Elements: elements}
+	}
+
+	stringSort := elements[0].Type() == object.STRING_OBJ
+	for i, element := range elements {
+		if stringSort && element.Type() == object.STRING_OBJ {
+			continue
+		}
+		if !stringSort && isNumeric(element) {
+			if value, ok := element.(*object.Float); ok && !isFiniteMathFloat(value.Value) {
+				return newError("array_sort: element at index %d must be finite", i)
+			}
+			continue
+		}
+		return newError("array_sort: expected only strings or only numbers, got %s at index %d", element.Type(), i)
+	}
+
+	descending := len(args) == 2 && args[1].(*object.Boolean).Value
+	slices.SortStableFunc(elements, func(a, b object.Object) int {
+		if descending {
+			a, b = b, a
+		}
+		if stringSort {
+			return strings.Compare(a.(*object.String).Value, b.(*object.String).Value)
+		}
+		return compareMathNumbers(a, b)
+	})
+	return &object.Array{Elements: elements}
+}
+
+func arrayIndex(arr *object.Array, value object.Object) int {
+	for i, element := range arr.Elements {
+		if evalInfixExpression("==", element, value) == TRUE {
+			return i
+		}
+	}
+	return -1
 }

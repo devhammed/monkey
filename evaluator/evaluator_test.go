@@ -664,6 +664,148 @@ func testHashKey(t *testing.T, obj object.Hashable) object.HashKey {
 	return key
 }
 
+// TestMathBuiltins checks arithmetic, numeric types, ranges, and constants.
+func TestMathBuiltins(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{`[math_abs(-2), math_floor(-1.5), math_ceil(-1.5), math_round(-1.5), math_trunc(-1.5)]`, `[2, -2, -1, -2, -1]`},
+		{`[math_sqrt(9), math_cbrt(-8), math_pow(2, 4), math_hypot(3, 4), math_mod(5, 2)]`, `[3, -2, 16, 5, 1]`},
+		{`[math_exp(0), math_log(E), math_log2(8), math_log10(100), math_cos(0), math_sin(0), math_tan(0)]`, `[1, 1, 3, 2, 1, 0, 0]`},
+		{`[math_asin(0), math_acos(1), math_atan(0), math_atan2(0, 1)]`, `[0, 0, 0, 0]`},
+		{`[math_min(3, 2.5, 7), math_max(9007199254740992.0, 9007199254740993), math_clamp(-1, 0, 1)]`, `[2.5, 9007199254740993, 0]`},
+		{`[TAU == 2 * PI, DEG_TO_RAD == PI / 180, RAD_TO_DEG == 180 / PI, FLOAT_MAX > 1, FLOAT_EPSILON > 0]`, `[true, true, true, true, true]`},
+		{`[INT_MIN, INT_MAX, FLOAT_MIN == -FLOAT_MAX, type(INT_MIN), type(INT_MAX), type(FLOAT_MIN)]`, `[-9223372036854775808, 9223372036854775807, true, INTEGER, INTEGER, FLOAT]`},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			result := Run(tc.source, "builtins.monkey", "", true, object.NewEnvironment())
+			if result == nil || result.Inspect() != tc.want {
+				t.Fatalf("got %v; want %s", result, tc.want)
+			}
+		})
+	}
+}
+
+// TestStringBuiltins checks Unicode operations, search, splitting, and formatting.
+func TestStringBuiltins(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{`[str_chars("é😀x"), len("é😀x"), str_chars("")]`, `[3, 7, 0]`},
+		{`[str_slice("é😀x", 1, -1), str_slice("é😀x", -2), str_slice("abc", 2, 1)]`, `[😀, 😀x, ]`},
+		{`[str_upper("café"), str_lower("ÉCOLE"), str_ucfirst("éclair"), str_ucwords("élan élise")]`, "[CAFÉ, école, Éclair, Élan\u2003Élise]"},
+		{`[str_index("é😀x", "x"), str_index("abc", "z"), str_contains("é😀x", "😀"), str_has_prefix("abc", "ab"), str_has_suffix("abc", "bc")]`, `[2, -1, true, true, true]`},
+		{`[str_split("a,,b", ","), str_split("é😀", ""), str_trim("  x  "), str_replace("aba", "a", "é"), str_repeat("😀", 2)]`, `[[a, , b], [é, 😀], x, ébé, 😀😀]`},
+		{`str_format("%s %04d %.2f %t %v %%", "%!", 7, 2.5, true, [1, "a"])`, `%! 0007 2.50 true [1, a] %`},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			result := Run(tc.source, "builtins.monkey", "", true, object.NewEnvironment())
+			if result == nil || result.Inspect() != tc.want {
+				t.Fatalf("got %v; want %s", result, tc.want)
+			}
+		})
+	}
+}
+
+// TestArrayBuiltins checks mutations, copying, sorting, searching, and callbacks.
+func TestArrayBuiltins(t *testing.T) {
+	for _, tc := range []struct{ name, source, want string }{
+		{"mutation", `arr = [1, 2, 3]
+last = array_pop(arr)
+first = array_shift(arr)
+array_unshift(arr, 4, 5)
+[last, first, arr, array_pop([]), array_shift([])]`, `[3, 1, [4, 5, 2], null, null]`},
+		{"copies", `arr = [3, 1, 2]
+part = array_slice(arr, -2, 9)
+part[0] = 42
+[array_reverse(arr), array_concat(arr, [], [4]), array_sort(arr), array_sort(["b", "a"], true), arr, part]`, `[[2, 1, 3], [3, 1, 2, 4], [1, 2, 3], [b, a], [3, 1, 2], [42, 2]]`},
+		{"search and join", `[array_index([1, 2], 2.0), array_index([], "a"), array_contains(["a"], "a"), array_join(["a", "b"], "-")]`, `[1, -1, true, a-b]`},
+		{"filter", `array_filter([4, 5, 6], fn(value, index) { index > 0 })`, `[5, 6]`},
+		{"callback mutation", `arr = [1, 2, 3]
+values = array_map(arr, fn(value) {
+    array_pop(arr)
+    value
+})
+[values, arr]`, `[[1, 2, 3], []]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := Run(tc.source, "builtins.monkey", "", true, object.NewEnvironment())
+			if result == nil || result.Inspect() != tc.want {
+				t.Fatalf("got %v; want %s", result, tc.want)
+			}
+		})
+	}
+}
+
+// TestUtilityBuiltinErrors checks that invalid values produce catchable, located errors.
+func TestUtilityBuiltinErrors(t *testing.T) {
+	for _, tc := range []struct{ name, setup, call, want string }{
+		{"math type", "", `math_pow(2, "x")`, `math_pow: expected argument #2`},
+		{"math domain", "", `math_sqrt(-1)`, `math_sqrt: non-finite result`},
+		{"math overflow", "", `math_exp(1000)`, `math_exp: non-finite result`},
+		{"integer overflow", "", `math_abs(-9223372036854775807 - 1)`, `math_abs: integer overflow`},
+		{"clamp bounds", "", `math_clamp(0, 1, -1)`, `math_clamp: lower bound`},
+		{"repeat count", "", `str_repeat("x", -1)`, `str_repeat: count must not be negative`},
+		{"format directive", "", `str_format("%z", 1)`, `str_format: invalid or unsupported format directive`},
+		{"format missing value", "", `str_format("%d")`, `str_format: missing value #1`},
+		{"format extra value", "", `str_format("%%", 1)`, `str_format: expected 0 values, got 1`},
+		{"format type", "", `str_format("%d", "a")`, `str_format: %d does not accept STRING`},
+		{"format cycle", "a = [null]\na[0] = a", `str_format("%v", a)`, `str_format: value #1: cyclic reference`},
+		{"filter callback type", "", `array_filter([], 1)`, `array_filter: second argument must be callable`},
+		{"filter propagates callback errors", "", `array_filter([1], len)`, `len: expected exactly 1 argument (2 given)`},
+		{"join element type", "", `array_join(["a", 1])`, "array_join: expected element at index 1 to be `STRING`"},
+		{"sort element type", "", `array_sort([1, "a"])`, `array_sort: expected only strings or only numbers`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkCaughtBuiltinError(t, object.NewEnvironment(), tc.setup, tc.call, tc.want)
+		})
+	}
+}
+
+// TestRegexBuiltins covers matching, captures, replacement, and zero-width matches.
+func TestRegexBuiltins(t *testing.T) {
+	for _, tc := range []struct{ name, source, want string }{
+		{"match", `[regex_match("[0-9]+", "item42"), regex_match("^[0-9]+$", "item42"), regex_match("(?i)^é$", "É")]`, `[true, false, true]`},
+		{"captures", `[regex_find("(a)?(b)", "b"), regex_find("x", "b"), regex_find_all("([a-z])([0-9])", "a1 b2"), regex_find_all("x", "b")]`, `[[b, null, b], null, [[a1, a, 1], [b2, b, 2]], []]`},
+		{"empty capture", `match = regex_find("(a)?()", "b")
+[match[0] == "", match[1] == null, match[2] == ""]`, `[true, true, true]`},
+		{"replacement references", `regex_replace("(?P<key>[a-z]+)=([0-9]+)", "a=1 b=2", "${key}:$2 $$")`, `a:1 $ b:2 $`},
+		{"callback replacement", `regex_replace_func("([a-z])([0-9])", "a1 b2", fn(match, groups) { str_upper(groups[1]) + ":" + groups[2] + "(" + match + ")" })`, `A:1(a1) B:2(b2)`},
+		{"literal callback result", `regex_replace_func("(a)", "a", fn(match) { "$1" })`, `$1`},
+		{"zero-width callback match", `regex_replace_func("", "é😀", fn(match) { "|" })`, `|é|😀|`},
+		{"no callback on no match", `regex_replace_func("x", "abc", fn(match) { throw error("unexpected call") })`, `abc`},
+		{"split", `regex_split("[, ]+", "one, two three")`, `[one, two, three]`},
+		{"quote", `pattern = "^" + regex_quote("a+b?") + "$"
+[regex_match(pattern, "a+b?"), regex_match(pattern, "ab")]`, `[true, false]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := Run(tc.source, "regex.monkey", "", true, object.NewEnvironment())
+			if result == nil || result.Inspect() != tc.want {
+				t.Fatalf("got %v; want %s", result, tc.want)
+			}
+		})
+	}
+}
+
+// TestRegexBuiltinErrors checks that pattern and callback errors can be caught.
+func TestRegexBuiltinErrors(t *testing.T) {
+	for _, tc := range []struct{ call, want string }{
+		{`regex_match("[", "text")`, `regex_match: invalid pattern:`},
+		{`regex_replace("(", "text", "x")`, `regex_replace: invalid pattern:`},
+		{`regex_replace_func("(", "text", fn(match) { match })`, `regex_replace_func: invalid pattern:`},
+		{`regex_replace_func("x", "text", 1)`, `regex_replace_func: third argument must be callable, got INTEGER`},
+		{`regex_replace_func("x", "text", fn(match) { 1 })`, `regex_replace_func: callback must return a STRING, got INTEGER`},
+	} {
+		t.Run(tc.call, func(t *testing.T) {
+			checkCaughtBuiltinError(t, object.NewEnvironment(), "", tc.call, tc.want)
+		})
+	}
+
+	result := Run(`replace = fn(match) { throw error("callback error", "CustomError") }
+try {
+    regex_replace_func("x", "x", replace)
+} catch (err) { [err.kind, err.message, err.line] }`, "regex.monkey", "", true, object.NewEnvironment())
+	if result == nil || result.Inspect() != "[CustomError, callback error, 1]" {
+		t.Fatalf("expected the callback's own error and location, got %v", result)
+	}
+}
+
 // TestEveryBuiltinRaisesCatchableArgumentErrors checks that an invalid call to
 // each builtin function raises a catchable error naming the builtin.
 func TestEveryBuiltinRaisesCatchableArgumentErrors(t *testing.T) {
