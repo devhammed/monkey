@@ -38,10 +38,10 @@ func NewEnclosedEnvironment(outer *Environment) *Environment {
 
 // NewCatchEnvironment binds failure as an unraised error under name in a child scope.
 // Assignments to other names are forwarded to outer.
-func NewCatchEnvironment(outer *Environment, name string, failure *Error) *Environment {
+func NewCatchEnvironment(outer *Environment, name string, error *Error) *Environment {
 	env := NewEnclosedEnvironment(outer)
 	env.catching = &name
-	env.store[name] = failure.Catch()
+	env.store[name] = error.Catch()
 	return env
 }
 
