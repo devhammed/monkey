@@ -14,21 +14,65 @@ import (
 )
 
 func init() {
-	for name, transform := range map[string]func(string) string{
-		"str_upper":   strings.ToUpper,
-		"str_lower":   strings.ToLower,
-		"str_trim":    strings.TrimSpace,
-		"str_reverse": reverseString,
-		"str_ucfirst": upperFirst,
-		"str_ucwords": upperWords,
-	} {
-		builtins[name] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
-			if err := typing.Check(name, args, typing.ExactArgs(1), typing.AllOfType(object.STRING_OBJ)); err != nil {
-				return newError("%s", err)
+	builtins["str_upper"] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+		if err := typing.Check("str_upper", args, typing.ExactArgs(1), typing.AllOfType(object.STRING_OBJ)); err != nil {
+			return newError("%s", err)
+		}
+		return &object.String{Value: strings.ToUpper(args[0].(*object.String).Value)}
+	}}
+
+	builtins["str_lower"] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+		if err := typing.Check("str_lower", args, typing.ExactArgs(1), typing.AllOfType(object.STRING_OBJ)); err != nil {
+			return newError("%s", err)
+		}
+		return &object.String{Value: strings.ToLower(args[0].(*object.String).Value)}
+	}}
+
+	builtins["str_trim"] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+		if err := typing.Check("str_trim", args, typing.ExactArgs(1), typing.AllOfType(object.STRING_OBJ)); err != nil {
+			return newError("%s", err)
+		}
+		return &object.String{Value: strings.TrimSpace(args[0].(*object.String).Value)}
+	}}
+
+	builtins["str_reverse"] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+		if err := typing.Check("str_reverse", args, typing.ExactArgs(1), typing.AllOfType(object.STRING_OBJ)); err != nil {
+			return newError("%s", err)
+		}
+		runes := []rune(args[0].(*object.String).Value)
+		slices.Reverse(runes)
+		return &object.String{Value: string(runes)}
+	}}
+
+	builtins["str_ucfirst"] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+		if err := typing.Check("str_ucfirst", args, typing.ExactArgs(1), typing.AllOfType(object.STRING_OBJ)); err != nil {
+			return newError("%s", err)
+		}
+		text := args[0].(*object.String).Value
+		first, size := utf8.DecodeRuneInString(text)
+		upper := unicode.ToUpper(first)
+		if upper == first {
+			return args[0]
+		}
+		return &object.String{Value: string(upper) + text[size:]}
+	}}
+
+	builtins["str_ucwords"] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+		if err := typing.Check("str_ucwords", args, typing.ExactArgs(1), typing.AllOfType(object.STRING_OBJ)); err != nil {
+			return newError("%s", err)
+		}
+		text := args[0].(*object.String).Value
+		wordStart := true
+		return &object.String{Value: strings.Map(func(r rune) rune {
+			if unicode.IsSpace(r) {
+				wordStart = true
+			} else if wordStart {
+				wordStart = false
+				return unicode.ToUpper(r)
 			}
-			return &object.String{Value: transform(args[0].(*object.String).Value)}
-		}}
-	}
+			return r
+		}, text)}
+	}}
 
 	builtins["str_chars"] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
 		if err := typing.Check("str_chars", args, typing.ExactArgs(1), typing.AllOfType(object.STRING_OBJ)); err != nil {
@@ -46,18 +90,26 @@ func init() {
 		return &object.String{Value: string(text[start:end])}
 	}}
 
-	for name, predicate := range map[string]func(string, string) bool{
-		"str_contains":   strings.Contains,
-		"str_has_prefix": strings.HasPrefix,
-		"str_has_suffix": strings.HasSuffix,
-	} {
-		builtins[name] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
-			if err := typing.Check(name, args, typing.ExactArgs(2), typing.AllOfType(object.STRING_OBJ)); err != nil {
-				return newError("%s", err)
-			}
-			return nativeBoolToBooleanObject(predicate(args[0].(*object.String).Value, args[1].(*object.String).Value))
-		}}
-	}
+	builtins["str_contains"] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+		if err := typing.Check("str_contains", args, typing.ExactArgs(2), typing.AllOfType(object.STRING_OBJ)); err != nil {
+			return newError("%s", err)
+		}
+		return nativeBoolToBooleanObject(strings.Contains(args[0].(*object.String).Value, args[1].(*object.String).Value))
+	}}
+
+	builtins["str_has_prefix"] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+		if err := typing.Check("str_has_prefix", args, typing.ExactArgs(2), typing.AllOfType(object.STRING_OBJ)); err != nil {
+			return newError("%s", err)
+		}
+		return nativeBoolToBooleanObject(strings.HasPrefix(args[0].(*object.String).Value, args[1].(*object.String).Value))
+	}}
+
+	builtins["str_has_suffix"] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+		if err := typing.Check("str_has_suffix", args, typing.ExactArgs(2), typing.AllOfType(object.STRING_OBJ)); err != nil {
+			return newError("%s", err)
+		}
+		return nativeBoolToBooleanObject(strings.HasSuffix(args[0].(*object.String).Value, args[1].(*object.String).Value))
+	}}
 
 	builtins["str_index"] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
 		if err := typing.Check("str_index", args, typing.ExactArgs(2), typing.AllOfType(object.STRING_OBJ)); err != nil {
@@ -108,7 +160,77 @@ func init() {
 		return &object.String{Value: strings.Repeat(text, int(count))}
 	}}
 
-	builtins["str_format"] = &object.Builtin{Fn: formatString}
+	builtins["str_format"] = &object.Builtin{Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+		if err := typing.Check("str_format", args, typing.MinimumArgs(1), typing.WithTypes(object.STRING_OBJ)); err != nil {
+			return newError("%s", err)
+		}
+		format := args[0].(*object.String).Value
+		var result strings.Builder
+		arg := 1
+		for {
+			literal, rest, found := strings.Cut(format, "%")
+			result.WriteString(literal)
+			if !found {
+				break
+			}
+			if strings.HasPrefix(rest, "%") {
+				result.WriteByte('%')
+				format = rest[1:]
+				continue
+			}
+			format = format[len(literal):]
+			directive := stringFormatDirective.FindStringSubmatch(format)
+			if directive == nil {
+				return newError("str_format: invalid or unsupported format directive for value #%d", arg)
+			}
+			for _, size := range directive[1:3] {
+				if size != "" {
+					// fmt only supports bounded literal widths and precisions.
+					if n, err := strconv.Atoi(size); err != nil || n > 1_000_000 {
+						return newError("str_format: width or precision is too large for value #%d", arg)
+					}
+				}
+			}
+			if arg >= len(args) {
+				return newError("str_format: missing value #%d for %s", arg, directive[0])
+			}
+			value := args[arg]
+			var native any
+			switch directive[3] {
+			case "s", "q":
+				if text, ok := value.(*object.String); ok {
+					native = text.Value
+				}
+			case "d", "o", "x", "X", "b":
+				if integer, ok := value.(*object.Integer); ok {
+					native = integer.Value
+				}
+			case "f", "e", "E", "g", "G":
+				if number, err := numericValue(value); err == nil {
+					native = number
+				}
+			case "t":
+				if boolean, ok := value.(*object.Boolean); ok {
+					native = boolean.Value
+				}
+			case "v":
+				if err := checkContainerCycles(value); err != nil {
+					return newError("str_format: value #%d: %s", arg, err)
+				}
+				native = value.Inspect()
+			}
+			if native == nil {
+				return newError("str_format: %s does not accept %s for value #%d", directive[0], value.Type(), arg)
+			}
+			fmt.Fprintf(&result, directive[0], native)
+			format = format[len(directive[0]):]
+			arg++
+		}
+		if arg < len(args) {
+			return newError("str_format: expected %d values, got %d", arg-1, len(args)-1)
+		}
+		return &object.String{Value: result.String()}
+	}}
 }
 
 // sliceBounds normalizes half-open bounds after the caller has checked argument types.
@@ -126,105 +248,5 @@ func sliceBounds(length int, args []object.Object) (start, end int) {
 	return start, end
 }
 
-func reverseString(text string) string {
-	runes := []rune(text)
-	slices.Reverse(runes)
-	return string(runes)
-}
-
-func upperFirst(text string) string {
-	first, size := utf8.DecodeRuneInString(text)
-	upper := unicode.ToUpper(first)
-	if upper == first {
-		return text
-	}
-	return string(upper) + text[size:]
-}
-
-func upperWords(text string) string {
-	wordStart := true
-	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			wordStart = true
-		} else if wordStart {
-			wordStart = false
-			return unicode.ToUpper(r)
-		}
-		return r
-	}, text)
-}
-
 // Each directive consumes one value; argument indexes and dynamic widths are not supported.
 var stringFormatDirective = regexp.MustCompile(`^%[-+ #0]*([0-9]*)(?:\.([0-9]+))?([sqdoxXbfeEgGtv])`)
-
-func formatString(_ *object.Environment, args ...object.Object) object.Object {
-	if err := typing.Check("str_format", args, typing.MinimumArgs(1), typing.WithTypes(object.STRING_OBJ)); err != nil {
-		return newError("%s", err)
-	}
-	format := args[0].(*object.String).Value
-	var result strings.Builder
-	arg := 1
-	for {
-		literal, rest, found := strings.Cut(format, "%")
-		result.WriteString(literal)
-		if !found {
-			break
-		}
-		if strings.HasPrefix(rest, "%") {
-			result.WriteByte('%')
-			format = rest[1:]
-			continue
-		}
-		format = format[len(literal):]
-		directive := stringFormatDirective.FindStringSubmatch(format)
-		if directive == nil {
-			return newError("str_format: invalid or unsupported format directive for value #%d", arg)
-		}
-		for _, size := range directive[1:3] {
-			if size != "" {
-				// fmt only supports bounded literal widths and precisions.
-				if n, err := strconv.Atoi(size); err != nil || n > 1_000_000 {
-					return newError("str_format: width or precision is too large for value #%d", arg)
-				}
-			}
-		}
-		if arg >= len(args) {
-			return newError("str_format: missing value #%d for %s", arg, directive[0])
-		}
-		value := args[arg]
-		var native any
-		switch directive[3] {
-		case "s", "q":
-			if text, ok := value.(*object.String); ok {
-				native = text.Value
-			}
-		case "d", "o", "x", "X", "b":
-			if integer, ok := value.(*object.Integer); ok {
-				native = integer.Value
-			}
-		case "f", "e", "E", "g", "G":
-			if number, err := numericValue(value); err == nil {
-				native = number
-			}
-		case "t":
-			if boolean, ok := value.(*object.Boolean); ok {
-				native = boolean.Value
-			}
-		case "v":
-			if err := checkContainerCycles(value); err != nil {
-				return newError("str_format: value #%d: %s", arg, err)
-			}
-			native = value.Inspect()
-		}
-		if native == nil {
-			return newError("str_format: %s does not accept %s for value #%d", directive[0], value.Type(), arg)
-		}
-		fmt.Fprintf(&result, directive[0], native)
-		format = format[len(directive[0]):]
-		arg++
-	}
-	if arg < len(args) {
-		return newError("str_format: expected %d values, got %d", arg-1, len(args)-1)
-	}
-	return &object.String{Value: result.String()}
-}

@@ -799,10 +799,10 @@ func TestRegexBuiltins(t *testing.T) {
 		{"empty capture", `match = regex_find("(a)?()", "b")
 [match[0] == "", match[1] == null, match[2] == ""]`, `[true, true, true]`},
 		{"replacement references", `regex_replace("(?P<key>[a-z]+)=([0-9]+)", "a=1 b=2", "${key}:$2 $$")`, `a:1 $ b:2 $`},
-		{"callback replacement", `regex_replace_func("([a-z])([0-9])", "a1 b2", fn(match, groups) { str_upper(groups[1]) + ":" + groups[2] + "(" + match + ")" })`, `A:1(a1) B:2(b2)`},
-		{"literal callback result", `regex_replace_func("(a)", "a", fn(match) { "$1" })`, `$1`},
-		{"zero-width callback match", `regex_replace_func("", "é😀", fn(match) { "|" })`, `|é|😀|`},
-		{"no callback on no match", `regex_replace_func("x", "abc", fn(match) { throw error("unexpected call") })`, `abc`},
+		{"callback replacement", `regex_replace("([a-z])([0-9])", "a1 b2", fn(match, groups) { str_upper(groups[1]) + ":" + groups[2] + "(" + match + ")" })`, `A:1(a1) B:2(b2)`},
+		{"literal callback result", `regex_replace("(a)", "a", fn(match) { "$1" })`, `$1`},
+		{"zero-width callback match", `regex_replace("", "é😀", fn(match) { "|" })`, `|é|😀|`},
+		{"no callback on no match", `regex_replace("x", "abc", fn(match) { throw error("unexpected call") })`, `abc`},
 		{"split", `regex_split("[, ]+", "one, two three")`, `[one, two, three]`},
 		{"quote", `pattern = "^" + regex_quote("a+b?") + "$"
 [regex_match(pattern, "a+b?"), regex_match(pattern, "ab")]`, `[true, false]`},
@@ -821,9 +821,9 @@ func TestRegexBuiltinErrors(t *testing.T) {
 	for _, tc := range []struct{ call, want string }{
 		{`regex_match("[", "text")`, `regex_match: invalid pattern:`},
 		{`regex_replace("(", "text", "x")`, `regex_replace: invalid pattern:`},
-		{`regex_replace_func("(", "text", fn(match) { match })`, `regex_replace_func: invalid pattern:`},
-		{`regex_replace_func("x", "text", 1)`, `regex_replace_func: third argument must be callable, got INTEGER`},
-		{`regex_replace_func("x", "text", fn(match) { 1 })`, `regex_replace_func: callback must return a STRING, got INTEGER`},
+		{`regex_replace("(", "text", fn(match) { match })`, `regex_replace: invalid pattern:`},
+		{`regex_replace("x", "text", 1)`, `regex_replace: third argument must be a STRING or a function, got INTEGER`},
+		{`regex_replace("x", "text", fn(match) { 1 })`, `regex_replace: callback must return a STRING, got INTEGER`},
 	} {
 		t.Run(tc.call, func(t *testing.T) {
 			checkCaughtBuiltinError(t, object.NewEnvironment(), "", tc.call, tc.want)
@@ -832,7 +832,7 @@ func TestRegexBuiltinErrors(t *testing.T) {
 
 	result := Run(`replace = fn(match) { throw error("callback error", "CustomError") }
 try {
-    regex_replace_func("x", "x", replace)
+    regex_replace("x", "x", replace)
 } catch (err) { [err.kind, err.message, err.line] }`, "regex.monkey", "", true, object.NewEnvironment())
 	if result == nil || result.Inspect() != "[CustomError, callback error, 1]" {
 		t.Fatalf("expected the callback's own error and location, got %v", result)

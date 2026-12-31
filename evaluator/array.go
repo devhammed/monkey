@@ -365,101 +365,97 @@ func init() {
 		},
 	}
 
-	builtins["array_sort"] = &object.Builtin{Fn: sortArray}
+	builtins["array_sort"] = &object.Builtin{
+		Fn: func(env *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("array_sort", args, typing.RangeOfArgs(1, 2), typing.WithTypes(object.ARRAY_OBJ)); err != nil {
+				return newError("%s", err.Error())
+			}
+
+			var descending bool
+			var comparator object.Object
+			if len(args) == 2 {
+				switch option := args[1].(type) {
+				case *object.String:
+					switch option.Value {
+					case sortAscending:
+					case sortDescending:
+						descending = true
+					default:
+						return newError("array_sort: second argument must be ASC, DESC, or a function, got %q", option.Value)
+					}
+				case *object.Function, *object.Builtin:
+					comparator = option
+				default:
+					return newError("array_sort: second argument must be ASC, DESC, or a function, got %s", option.Type())
+				}
+			}
+
+			elements := slices.Clone(args[0].(*object.Array).Elements)
+			if comparator != nil {
+				var compareErr *object.Error
+				slices.SortStableFunc(elements, func(a, b object.Object) int {
+					// The sort API cannot return an error. Stop calling Monkey after the first one.
+					if compareErr != nil {
+						return 0
+					}
+					value := applyFunction(comparator, []object.Object{a, b}, env, object.CallFrame{Name: "array_sort comparator"})
+					if err, raised := object.AsRaisedError(value); raised {
+						compareErr = err
+						return 0
+					}
+					switch value := value.(type) {
+					case *object.Integer:
+						return cmp.Compare(value.Value, 0)
+					case *object.Float:
+						if isFiniteMathFloat(value.Value) {
+							return cmp.Compare(value.Value, 0)
+						}
+						compareErr = newError("array_sort: comparator must return a finite number")
+					default:
+						compareErr = newError("array_sort: comparator must return an INTEGER or FLOAT, got %s", value.Type())
+					}
+					return 0
+				})
+				if compareErr != nil {
+					return compareErr
+				}
+				return &object.Array{Elements: elements}
+			}
+			if len(elements) == 0 {
+				return &object.Array{Elements: elements}
+			}
+
+			stringSort := elements[0].Type() == object.STRING_OBJ
+			for i, element := range elements {
+				if stringSort && element.Type() == object.STRING_OBJ {
+					continue
+				}
+				if !stringSort && isNumeric(element) {
+					if value, ok := element.(*object.Float); ok && !isFiniteMathFloat(value.Value) {
+						return newError("array_sort: element at index %d must be finite", i)
+					}
+					continue
+				}
+				return newError("array_sort: expected only strings or only numbers, got %s at index %d", element.Type(), i)
+			}
+
+			slices.SortStableFunc(elements, func(a, b object.Object) int {
+				if descending {
+					a, b = b, a
+				}
+				if stringSort {
+					return strings.Compare(a.(*object.String).Value, b.(*object.String).Value)
+				}
+				return compareMathNumbers(a, b)
+			})
+			return &object.Array{Elements: elements}
+		},
+	}
 }
 
 func arrayCallbackInput(value object.Object) []object.Object {
 	// A callback can remove elements and clear slots in the original array.
 	return slices.Clone(value.(*object.Array).Elements)
-}
-
-func sortArray(env *object.Environment, args ...object.Object) object.Object {
-	if err := typing.Check("array_sort", args, typing.RangeOfArgs(1, 2), typing.WithTypes(object.ARRAY_OBJ)); err != nil {
-		return newError("%s", err.Error())
-	}
-
-	var descending bool
-	var comparator object.Object
-	if len(args) == 2 {
-		switch option := args[1].(type) {
-		case *object.String:
-			switch option.Value {
-			case sortAscending:
-			case sortDescending:
-				descending = true
-			default:
-				return newError("array_sort: second argument must be ASC, DESC, or a function, got %q", option.Value)
-			}
-		case *object.Function, *object.Builtin:
-			comparator = option
-		default:
-			return newError("array_sort: second argument must be ASC, DESC, or a function, got %s", option.Type())
-		}
-	}
-
-	elements := slices.Clone(args[0].(*object.Array).Elements)
-	if comparator != nil {
-		return sortArrayWithComparator(env, elements, comparator)
-	}
-	if len(elements) == 0 {
-		return &object.Array{Elements: elements}
-	}
-
-	stringSort := elements[0].Type() == object.STRING_OBJ
-	for i, element := range elements {
-		if stringSort && element.Type() == object.STRING_OBJ {
-			continue
-		}
-		if !stringSort && isNumeric(element) {
-			if value, ok := element.(*object.Float); ok && !isFiniteMathFloat(value.Value) {
-				return newError("array_sort: element at index %d must be finite", i)
-			}
-			continue
-		}
-		return newError("array_sort: expected only strings or only numbers, got %s at index %d", element.Type(), i)
-	}
-
-	slices.SortStableFunc(elements, func(a, b object.Object) int {
-		if descending {
-			a, b = b, a
-		}
-		if stringSort {
-			return strings.Compare(a.(*object.String).Value, b.(*object.String).Value)
-		}
-		return compareMathNumbers(a, b)
-	})
-	return &object.Array{Elements: elements}
-}
-
-func sortArrayWithComparator(env *object.Environment, elements []object.Object, comparator object.Object) object.Object {
-	var compareErr *object.Error
-	slices.SortStableFunc(elements, func(a, b object.Object) int {
-		// The sort API cannot return an error. Stop calling Monkey after the first one.
-		if compareErr != nil {
-			return 0
-		}
-		value := applyFunction(comparator, []object.Object{a, b}, env, object.CallFrame{Name: "array_sort comparator"})
-		if err, raised := object.AsRaisedError(value); raised {
-			compareErr = err
-			return 0
-		}
-		switch value := value.(type) {
-		case *object.Integer:
-			return cmp.Compare(value.Value, 0)
-		case *object.Float:
-			if isFiniteMathFloat(value.Value) {
-				return cmp.Compare(value.Value, 0)
-			}
-			compareErr = newError("array_sort: comparator must return a finite number")
-		default:
-			compareErr = newError("array_sort: comparator must return an INTEGER or FLOAT, got %s", value.Type())
-		}
-		return 0
-	})
-	if compareErr != nil {
-		return compareErr
-	}
-	return &object.Array{Elements: elements}
 }
 
 func arrayIndex(arr *object.Array, value object.Object) int {

@@ -59,20 +59,50 @@ func init() {
 	}
 
 	builtins["regex_replace"] = &object.Builtin{
-		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
-			if err := typing.Check("regex_replace", args, typing.ExactArgs(3), typing.AllOfType(object.STRING_OBJ)); err != nil {
+		Fn: func(env *object.Environment, args ...object.Object) object.Object {
+			const name = "regex_replace"
+			if err := typing.Check(name, args, typing.ExactArgs(3), typing.WithTypes(object.STRING_OBJ, object.STRING_OBJ)); err != nil {
 				return newError("%s", err)
 			}
-			pattern, err := compileRegex("regex_replace", args[0].(*object.String).Value)
+			replacement := args[2]
+			template, isString := replacement.(*object.String)
+			if !isString && !isCallable(replacement) {
+				return newError("%s: third argument must be a STRING or a function, got %s", name, replacement.Type())
+			}
+			pattern, err := compileRegex(name, args[0].(*object.String).Value)
 			if err != nil {
 				return err
 			}
-			text, replacement := args[1].(*object.String).Value, args[2].(*object.String).Value
-			return &object.String{Value: pattern.ReplaceAllString(text, replacement)}
+			text := args[1].(*object.String).Value
+			if isString {
+				return &object.String{Value: pattern.ReplaceAllString(text, template.Value)}
+			}
+
+			matches := pattern.FindAllStringSubmatchIndex(text, -1)
+			if len(matches) == 0 {
+				return args[1]
+			}
+
+			var result strings.Builder
+			previous := 0
+			for _, match := range matches {
+				captures := regexCaptures(text, match)
+				value := applyFunction(replacement, []object.Object{captures.Elements[0], captures}, env, object.CallFrame{Name: name + " callback"})
+				if isRaisedError(value) {
+					return value
+				}
+				textReplacement, ok := value.(*object.String)
+				if !ok {
+					return newError("%s: callback must return a STRING, got %s", name, value.Type())
+				}
+				result.WriteString(text[previous:match[0]])
+				result.WriteString(textReplacement.Value)
+				previous = match[1]
+			}
+			result.WriteString(text[previous:])
+			return &object.String{Value: result.String()}
 		},
 	}
-
-	builtins["regex_replace_func"] = &object.Builtin{Fn: regexReplaceFunc}
 
 	builtins["regex_split"] = &object.Builtin{
 		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
@@ -121,43 +151,4 @@ func regexCaptures(text string, match []int) *object.Array {
 		}
 	}
 	return &object.Array{Elements: captures}
-}
-
-func regexReplaceFunc(env *object.Environment, args ...object.Object) object.Object {
-	const name = "regex_replace_func"
-	if err := typing.Check(name, args, typing.ExactArgs(3), typing.WithTypes(object.STRING_OBJ, object.STRING_OBJ)); err != nil {
-		return newError("%s", err)
-	}
-	callback := args[2]
-	if !isCallable(callback) {
-		return newError("%s: third argument must be callable, got %s", name, callback.Type())
-	}
-	pattern, err := compileRegex(name, args[0].(*object.String).Value)
-	if err != nil {
-		return err
-	}
-	text := args[1].(*object.String).Value
-	matches := pattern.FindAllStringSubmatchIndex(text, -1)
-	if len(matches) == 0 {
-		return args[1]
-	}
-
-	var result strings.Builder
-	previous := 0
-	for _, match := range matches {
-		captures := regexCaptures(text, match)
-		value := applyFunction(callback, []object.Object{captures.Elements[0], captures}, env, object.CallFrame{Name: name + " callback"})
-		if isRaisedError(value) {
-			return value
-		}
-		replacement, ok := value.(*object.String)
-		if !ok {
-			return newError("%s: callback must return a STRING, got %s", name, value.Type())
-		}
-		result.WriteString(text[previous:match[0]])
-		result.WriteString(replacement.Value)
-		previous = match[1]
-	}
-	result.WriteString(text[previous:])
-	return &object.String{Value: result.String()}
 }

@@ -87,78 +87,584 @@ func init() {
 
 	builtins["FLOAT_EPSILON"] = FLOAT_EPSILON
 
-	registerMath("math_abs", typing.ExactArgs(1), mathAbs)
-
-	registerMathUnary("math_floor", math.Floor, true)
-
-	registerMathUnary("math_ceil", math.Ceil, true)
-
-	registerMathUnary("math_round", math.Round, true)
-
-	registerMathUnary("math_trunc", math.Trunc, true)
-
-	registerMathUnary("math_sqrt", math.Sqrt, false)
-
-	registerMathUnary("math_cbrt", math.Cbrt, false)
-
-	registerMathBinary("math_pow", math.Pow)
-
-	registerMathUnary("math_exp", math.Exp, false)
-
-	registerMathUnary("math_log", math.Log, false)
-
-	registerMathUnary("math_log2", math.Log2, false)
-
-	registerMathUnary("math_log10", math.Log10, false)
-
-	registerMathUnary("math_sin", math.Sin, false)
-
-	registerMathUnary("math_cos", math.Cos, false)
-
-	registerMathUnary("math_tan", math.Tan, false)
-
-	registerMathUnary("math_asin", math.Asin, false)
-
-	registerMathUnary("math_acos", math.Acos, false)
-
-	registerMathUnary("math_atan", math.Atan, false)
-
-	registerMathBinary("math_atan2", math.Atan2)
-
-	registerMathBinary("math_hypot", math.Hypot)
-
-	registerMathBinary("math_mod", math.Mod)
-
-	registerMathExtremum("math_min", -1)
-
-	registerMathExtremum("math_max", 1)
-
-	registerMath("math_clamp", typing.ExactArgs(3), mathClamp)
-}
-
-func registerMath(name string, count typing.CheckFunc, fn func([]object.Object) object.Object) {
-	builtins[name] = &object.Builtin{
+	builtins["math_abs"] = &object.Builtin{
 		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
-			if err := count(name, args); err != nil {
+			if err := typing.Check("math_abs", args, typing.ExactArgs(1)); err != nil {
 				return newError("%s", err)
 			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_abs: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_abs: argument #1 must be finite")
+			}
+			if i, ok := args[0].(*object.Integer); ok {
+				if i.Value == math.MinInt64 {
+					return newError("math_abs: integer overflow")
+				}
+				if i.Value < 0 {
+					return &object.Integer{Value: -i.Value}
+				}
+				return i
+			}
+
+			result := math.Abs(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_abs: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_floor"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_floor", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_floor: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_floor: argument #1 must be finite")
+			}
+			if _, ok := args[0].(*object.Integer); ok {
+				return args[0]
+			}
+
+			result := math.Floor(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_floor: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_ceil"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_ceil", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_ceil: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_ceil: argument #1 must be finite")
+			}
+			if _, ok := args[0].(*object.Integer); ok {
+				return args[0]
+			}
+
+			result := math.Ceil(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_ceil: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_round"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_round", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_round: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_round: argument #1 must be finite")
+			}
+			if _, ok := args[0].(*object.Integer); ok {
+				return args[0]
+			}
+
+			result := math.Round(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_round: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_trunc"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_trunc", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_trunc: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_trunc: argument #1 must be finite")
+			}
+			if _, ok := args[0].(*object.Integer); ok {
+				return args[0]
+			}
+
+			result := math.Trunc(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_trunc: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_sqrt"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_sqrt", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_sqrt: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_sqrt: argument #1 must be finite")
+			}
+
+			result := math.Sqrt(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_sqrt: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_cbrt"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_cbrt", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_cbrt: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_cbrt: argument #1 must be finite")
+			}
+
+			result := math.Cbrt(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_cbrt: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_pow"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_pow", args, typing.ExactArgs(2)); err != nil {
+				return newError("%s", err)
+			}
+
+			var numbers [2]float64
 			for i, arg := range args {
-				switch v := arg.(type) {
-				case *object.Integer:
-				case *object.Float:
-					if !isFiniteMathFloat(v.Value) {
-						return newError("%s: argument #%d must be finite", name, i+1)
-					}
-				default:
-					return newError("%s: expected argument #%d to be `INTEGER` or `FLOAT`, got `%s`", name, i+1, arg.Type())
+				number, err := numericValue(arg)
+				if err != nil {
+					return newError("math_pow: expected argument #%d to be `INTEGER` or `FLOAT`, got `%s`", i+1, arg.Type())
+				}
+				if !isFiniteMathFloat(number) {
+					return newError("math_pow: argument #%d must be finite", i+1)
+				}
+				numbers[i] = number
+			}
+
+			result := math.Pow(numbers[0], numbers[1])
+			if !isFiniteMathFloat(result) {
+				return newError("math_pow: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_exp"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_exp", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_exp: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_exp: argument #1 must be finite")
+			}
+
+			result := math.Exp(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_exp: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_log"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_log", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_log: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_log: argument #1 must be finite")
+			}
+
+			result := math.Log(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_log: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_log2"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_log2", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_log2: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_log2: argument #1 must be finite")
+			}
+
+			result := math.Log2(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_log2: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_log10"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_log10", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_log10: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_log10: argument #1 must be finite")
+			}
+
+			result := math.Log10(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_log10: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_sin"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_sin", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_sin: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_sin: argument #1 must be finite")
+			}
+
+			result := math.Sin(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_sin: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_cos"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_cos", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_cos: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_cos: argument #1 must be finite")
+			}
+
+			result := math.Cos(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_cos: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_tan"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_tan", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_tan: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_tan: argument #1 must be finite")
+			}
+
+			result := math.Tan(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_tan: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_asin"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_asin", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_asin: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_asin: argument #1 must be finite")
+			}
+
+			result := math.Asin(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_asin: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_acos"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_acos", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_acos: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_acos: argument #1 must be finite")
+			}
+
+			result := math.Acos(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_acos: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_atan"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_atan", args, typing.ExactArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			number, err := numericValue(args[0])
+			if err != nil {
+				return newError("math_atan: expected argument #1 to be `INTEGER` or `FLOAT`, got `%s`", args[0].Type())
+			}
+			if !isFiniteMathFloat(number) {
+				return newError("math_atan: argument #1 must be finite")
+			}
+
+			result := math.Atan(number)
+			if !isFiniteMathFloat(result) {
+				return newError("math_atan: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_atan2"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_atan2", args, typing.ExactArgs(2)); err != nil {
+				return newError("%s", err)
+			}
+
+			var numbers [2]float64
+			for i, arg := range args {
+				number, err := numericValue(arg)
+				if err != nil {
+					return newError("math_atan2: expected argument #%d to be `INTEGER` or `FLOAT`, got `%s`", i+1, arg.Type())
+				}
+				if !isFiniteMathFloat(number) {
+					return newError("math_atan2: argument #%d must be finite", i+1)
+				}
+				numbers[i] = number
+			}
+
+			result := math.Atan2(numbers[0], numbers[1])
+			if !isFiniteMathFloat(result) {
+				return newError("math_atan2: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_hypot"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_hypot", args, typing.ExactArgs(2)); err != nil {
+				return newError("%s", err)
+			}
+
+			var numbers [2]float64
+			for i, arg := range args {
+				number, err := numericValue(arg)
+				if err != nil {
+					return newError("math_hypot: expected argument #%d to be `INTEGER` or `FLOAT`, got `%s`", i+1, arg.Type())
+				}
+				if !isFiniteMathFloat(number) {
+					return newError("math_hypot: argument #%d must be finite", i+1)
+				}
+				numbers[i] = number
+			}
+
+			result := math.Hypot(numbers[0], numbers[1])
+			if !isFiniteMathFloat(result) {
+				return newError("math_hypot: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_mod"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_mod", args, typing.ExactArgs(2)); err != nil {
+				return newError("%s", err)
+			}
+
+			var numbers [2]float64
+			for i, arg := range args {
+				number, err := numericValue(arg)
+				if err != nil {
+					return newError("math_mod: expected argument #%d to be `INTEGER` or `FLOAT`, got `%s`", i+1, arg.Type())
+				}
+				if !isFiniteMathFloat(number) {
+					return newError("math_mod: argument #%d must be finite", i+1)
+				}
+				numbers[i] = number
+			}
+
+			result := math.Mod(numbers[0], numbers[1])
+			if !isFiniteMathFloat(result) {
+				return newError("math_mod: non-finite result (domain error or overflow)")
+			}
+			return &object.Float{Value: result}
+		},
+	}
+
+	builtins["math_min"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_min", args, typing.MinimumArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			for i, arg := range args {
+				number, err := numericValue(arg)
+				if err != nil {
+					return newError("math_min: expected argument #%d to be `INTEGER` or `FLOAT`, got `%s`", i+1, arg.Type())
+				}
+				if !isFiniteMathFloat(number) {
+					return newError("math_min: argument #%d must be finite", i+1)
 				}
 			}
 
-			result := fn(args)
-			if v, ok := result.(*object.Float); ok && !isFiniteMathFloat(v.Value) {
-				return newError("%s: non-finite result (domain error or overflow)", name)
+			best := args[0]
+			for _, arg := range args[1:] {
+				if compareMathNumbers(arg, best) < 0 {
+					best = arg
+				}
 			}
-			return result
+			return best
+		},
+	}
+
+	builtins["math_max"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_max", args, typing.MinimumArgs(1)); err != nil {
+				return newError("%s", err)
+			}
+
+			for i, arg := range args {
+				number, err := numericValue(arg)
+				if err != nil {
+					return newError("math_max: expected argument #%d to be `INTEGER` or `FLOAT`, got `%s`", i+1, arg.Type())
+				}
+				if !isFiniteMathFloat(number) {
+					return newError("math_max: argument #%d must be finite", i+1)
+				}
+			}
+
+			best := args[0]
+			for _, arg := range args[1:] {
+				if compareMathNumbers(arg, best) > 0 {
+					best = arg
+				}
+			}
+			return best
+		},
+	}
+
+	builtins["math_clamp"] = &object.Builtin{
+		Fn: func(_ *object.Environment, args ...object.Object) object.Object {
+			if err := typing.Check("math_clamp", args, typing.ExactArgs(3)); err != nil {
+				return newError("%s", err)
+			}
+
+			for i, arg := range args {
+				number, err := numericValue(arg)
+				if err != nil {
+					return newError("math_clamp: expected argument #%d to be `INTEGER` or `FLOAT`, got `%s`", i+1, arg.Type())
+				}
+				if !isFiniteMathFloat(number) {
+					return newError("math_clamp: argument #%d must be finite", i+1)
+				}
+			}
+
+			value, low, high := args[0], args[1], args[2]
+			if compareMathNumbers(low, high) > 0 {
+				return newError("math_clamp: lower bound must not exceed upper bound")
+			}
+			if compareMathNumbers(value, low) < 0 {
+				return low
+			}
+			if compareMathNumbers(value, high) > 0 {
+				return high
+			}
+			return value
 		},
 	}
 }
@@ -167,78 +673,17 @@ func isFiniteMathFloat(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
-func mathFloat(arg object.Object) float64 {
-	if i, ok := arg.(*object.Integer); ok {
-		return float64(i.Value)
-	}
-	return arg.(*object.Float).Value
-}
-
-func registerMathUnary(name string, fn func(float64) float64, preserveInt bool) {
-	registerMath(name, typing.ExactArgs(1), func(args []object.Object) object.Object {
-		if _, ok := args[0].(*object.Integer); ok && preserveInt {
-			return args[0]
-		}
-		return &object.Float{Value: fn(mathFloat(args[0]))}
-	})
-}
-
-func registerMathBinary(name string, fn func(float64, float64) float64) {
-	registerMath(name, typing.ExactArgs(2), func(args []object.Object) object.Object {
-		return &object.Float{Value: fn(mathFloat(args[0]), mathFloat(args[1]))}
-	})
-}
-
-func mathAbs(args []object.Object) object.Object {
-	if i, ok := args[0].(*object.Integer); ok {
-		if i.Value == math.MinInt64 {
-			return newError("math_abs: integer overflow")
-		}
-		if i.Value < 0 {
-			return &object.Integer{Value: -i.Value}
-		}
-		return i
-	}
-	return &object.Float{Value: math.Abs(mathFloat(args[0]))}
-}
-
-func registerMathExtremum(name string, order int) {
-	registerMath(name, typing.MinimumArgs(1), func(args []object.Object) object.Object {
-		best := args[0]
-		for _, arg := range args[1:] {
-			if compareMathNumbers(arg, best) == order {
-				best = arg
-			}
-		}
-		return best
-	})
-}
-
-func mathClamp(args []object.Object) object.Object {
-	value, low, high := args[0], args[1], args[2]
-	if compareMathNumbers(low, high) > 0 {
-		return newError("math_clamp: lower bound must not exceed upper bound")
-	}
-	if compareMathNumbers(value, low) < 0 {
-		return low
-	}
-	if compareMathNumbers(value, high) > 0 {
-		return high
-	}
-	return value
-}
-
 func compareMathNumbers(a, b object.Object) int {
 	if ai, ok := a.(*object.Integer); ok {
 		if bi, ok := b.(*object.Integer); ok {
 			return cmp.Compare(ai.Value, bi.Value)
 		}
-		return compareMathIntFloat(ai.Value, mathFloat(b))
+		return compareMathIntFloat(ai.Value, b.(*object.Float).Value)
 	}
 	if bi, ok := b.(*object.Integer); ok {
-		return -compareMathIntFloat(bi.Value, mathFloat(a))
+		return -compareMathIntFloat(bi.Value, a.(*object.Float).Value)
 	}
-	return cmp.Compare(mathFloat(a), mathFloat(b))
+	return cmp.Compare(a.(*object.Float).Value, b.(*object.Float).Value)
 }
 
 func compareMathIntFloat(i int64, f float64) int {

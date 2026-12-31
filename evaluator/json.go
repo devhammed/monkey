@@ -53,7 +53,42 @@ func init() {
 			if err != nil {
 				return newError("json_decode: %s", err)
 			}
-			return decodeJSON(args[0].(*object.String).Value, depth)
+
+			source := args[0].(*object.String).Value
+			decoder := json.NewDecoder(strings.NewReader(source))
+			decoder.UseNumber()
+			reader := jsonReader{source: source, decoder: decoder, maxDepth: depth}
+			value, err := reader.readValue(0)
+			if err != nil {
+				switch err := err.(type) {
+				case *object.Error:
+					return err
+				case *json.SyntaxError:
+					// Token may report an offset relative to the scanned scalar tokens,
+					// omitting punctuation and whitespace. On malformed input only,
+					// use the whole-document validator to get its absolute offset.
+					var raw json.RawMessage
+					if syntax, ok := json.Unmarshal([]byte(source), &raw).(*json.SyntaxError); ok {
+						if syntax.Error() == "unexpected end of JSON input" {
+							return reader.errorAt(int64(len(source)), syntax.Error())
+						}
+						return reader.errorAt(syntax.Offset-1, syntax.Error())
+					}
+					return reader.errorAt(decoder.InputOffset(), err.Error())
+				default:
+					if err == io.EOF || err == io.ErrUnexpectedEOF {
+						return reader.errorAt(int64(len(source)), "unexpected end of JSON input")
+					}
+					return reader.errorAt(decoder.InputOffset(), err.Error())
+				}
+			}
+
+			// Only whitespace may follow the first JSON value.
+			rest := strings.TrimLeft(source[decoder.InputOffset():], " \t\r\n")
+			if rest != "" {
+				return reader.errorAt(int64(len(source)-len(rest)), "invalid trailing data")
+			}
+			return value
 		},
 	}
 }
@@ -129,43 +164,6 @@ type jsonReader struct {
 	source   string
 	decoder  *json.Decoder
 	maxDepth int64
-}
-
-func decodeJSON(source string, maxDepth int64) object.Object {
-	decoder := json.NewDecoder(strings.NewReader(source))
-	decoder.UseNumber()
-	reader := jsonReader{source: source, decoder: decoder, maxDepth: maxDepth}
-	value, err := reader.readValue(0)
-	if err != nil {
-		switch err := err.(type) {
-		case *object.Error:
-			return err
-		case *json.SyntaxError:
-			// Token may report an offset relative to the scanned scalar tokens,
-			// omitting punctuation and whitespace. On malformed input only,
-			// use the whole-document validator to get its absolute offset.
-			var raw json.RawMessage
-			if syntax, ok := json.Unmarshal([]byte(source), &raw).(*json.SyntaxError); ok {
-				if syntax.Error() == "unexpected end of JSON input" {
-					return reader.errorAt(int64(len(source)), syntax.Error())
-				}
-				return reader.errorAt(syntax.Offset-1, syntax.Error())
-			}
-			return reader.errorAt(decoder.InputOffset(), err.Error())
-		default:
-			if err == io.EOF || err == io.ErrUnexpectedEOF {
-				return reader.errorAt(int64(len(source)), "unexpected end of JSON input")
-			}
-			return reader.errorAt(decoder.InputOffset(), err.Error())
-		}
-	}
-
-	// Only whitespace may follow the first JSON value.
-	rest := strings.TrimLeft(source[decoder.InputOffset():], " \t\r\n")
-	if rest != "" {
-		return reader.errorAt(int64(len(source)-len(rest)), "invalid trailing data")
-	}
-	return value
 }
 
 func (r jsonReader) readValue(depth int64) (object.Object, error) {
